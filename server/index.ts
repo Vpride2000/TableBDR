@@ -1,7 +1,7 @@
 ﻿import 'dotenv/config';
 import express from 'express';
 import { setupRoutes } from './routes.js';
-import { createDbClient, ensureDatabaseTables, ensureContractColumns, ensureDogovorColumns, ensureBdrPersonalAccountColumn, ensureBdrOptionalCreationColumns, ensureBdrExpenseDepartmentColumn, ensureBdrObjectsTable, ensurePrimaryDocumentsTables, ensureSatellitesXmlTable, ensureSatelliteColumns, ensureSatelliteGtNumbersTable, ensureCellularTables, bootstrapCellularFromXlsx, ensureImportSubstitutionTable, ensureOgruzReferenceColumns, ensureEquipmentModelReferenceColumns, ensureObjectDepartmentColumns, ensureReferenceTables, ensureReferenceSequences, ensureExcelImportDeletionColumns, ensureGazpromTelecomTable, ensureNotesTables, ensureDashboardTileStatusesTable, ensureDashboardSettingsTable } from './db.js';
+import { createDbClient, ensureDatabaseTables, ensureContractColumns, ensureDogovorColumns, ensureBdrPersonalAccountColumn, ensureBdrOptionalCreationColumns, ensureBdrExpenseDepartmentColumn, ensureBdrObjectsTable, ensurePrimaryDocumentsTables, ensureSatellitesXmlTable, ensureSatelliteColumns, ensureSatelliteGtNumbersTable, ensureCellularTables, bootstrapCellularFromXlsx, ensureImportSubstitutionTable, ensureOgruzReferenceColumns, ensureEquipmentModelReferenceColumns, ensureObjectDepartmentColumns, ensureReferenceTables, ensureReferenceSequences, ensureExcelImportDeletionColumns, ensureGazpromTelecomTable, ensureNotesTables, ensureDashboardTileStatusesTable, ensureDashboardSettingsTable, REQUIRED_PROJECT_TABLES } from './db.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -48,9 +48,140 @@ app.use((req, res, next) => {
 // Use JSON payloads if needed later
 app.use(express.json({ limit: '10mb' }));
 
+app.get('/', (_req, res): void => {
+  res.type('html').send(`<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Статус backend</title>
+</head>
+<body>
+  <main>
+    <h1>Статус backend и базы данных</h1>
+    <p>HTTP-сервер: <strong>Работает</strong></p>
+    <p>База данных: <strong id="database-status">Проверяется...</strong></p>
+    <p id="database-details"></p>
+    <h2>Таблицы проекта</h2>
+    <p id="tables-summary">Проверка таблиц...</p>
+    <ul id="table-list"></ul>
+    <button id="refresh-button" type="button">Обновить</button>
+    <p id="last-checked"></p>
+  </main>
+  <script>
+    const databaseStatus = document.getElementById('database-status');
+    const databaseDetails = document.getElementById('database-details');
+    const tablesSummary = document.getElementById('tables-summary');
+    const tableList = document.getElementById('table-list');
+    const lastChecked = document.getElementById('last-checked');
+    const refreshButton = document.getElementById('refresh-button');
+
+    async function refreshStatus() {
+      refreshButton.disabled = true;
+      try {
+        const response = await fetch('/api/status', { cache: 'no-store' });
+        const status = await response.json();
+        const connected = status.database.status === 'connected';
+
+        databaseStatus.textContent = connected ? 'Доступна' : 'Недоступна';
+        databaseDetails.textContent = connected
+          ? 'База: ' + status.database.name + ', схема: ' + (status.database.schema || 'не определена')
+          : status.message;
+
+        tableList.replaceChildren();
+        status.tables.forEach(function (table) {
+          const item = document.createElement('li');
+          const tableStatus = table.exists === null
+            ? 'не проверена'
+            : table.exists ? 'есть' : 'ОТСУТСТВУЕТ';
+          item.textContent = table.name + ': ' + tableStatus;
+          tableList.appendChild(item);
+        });
+
+        const existingCount = status.tables.filter(function (table) {
+          return table.exists === true;
+        }).length;
+        tablesSummary.textContent = connected
+          ? 'В наличии: ' + existingCount + ' из ' + status.tables.length
+          : 'Проверка таблиц невозможна без подключения к базе данных.';
+        lastChecked.textContent = 'Последняя проверка: ' + new Date().toLocaleString('ru-RU');
+      } catch (_error) {
+        databaseStatus.textContent = 'Статус не получен';
+        databaseDetails.textContent = 'Не удалось получить ответ от backend.';
+        tablesSummary.textContent = 'Не удалось проверить таблицы.';
+        lastChecked.textContent = 'Последняя проверка: ' + new Date().toLocaleString('ru-RU');
+      } finally {
+        refreshButton.disabled = false;
+      }
+    }
+
+    refreshButton.addEventListener('click', refreshStatus);
+    refreshStatus();
+    window.setInterval(refreshStatus, 15000);
+  </script>
+</body>
+</html>`);
+});
+
+app.get('/api/status', async (_req, res): Promise<void> => {
+  let client: Awaited<ReturnType<typeof createDbClient>> | undefined;
+
+  try {
+    client = await createDbClient();
+    const result = await client.query<{
+      database_name: string;
+      schema_name: string | null;
+      table_name: string;
+      table_exists: boolean;
+    }>(
+      `SELECT current_database() AS database_name,
+              current_schema() AS schema_name,
+              expected.table_name,
+              tables.table_name IS NOT NULL AS table_exists
+         FROM UNNEST($1::text[]) AS expected(table_name)
+         LEFT JOIN information_schema.tables AS tables
+           ON tables.table_schema = current_schema()
+          AND tables.table_name = expected.table_name
+          AND tables.table_type = 'BASE TABLE'
+        ORDER BY expected.table_name`,
+      [REQUIRED_PROJECT_TABLES]
+    );
+
+    const tables = result.rows.map((row) => ({
+      name: row.table_name,
+      exists: row.table_exists,
+    }));
+    const allTablesPresent = tables.every((table) => table.exists);
+    const firstRow = result.rows[0];
+
+    res.status(allTablesPresent ? 200 : 503).json({
+      database: {
+        status: 'connected',
+        name: firstRow.database_name,
+        schema: firstRow.schema_name,
+      },
+      tables,
+      allTablesPresent,
+      message: allTablesPresent ? 'Все таблицы проекта найдены.' : 'В базе отсутствуют некоторые таблицы проекта.',
+    });
+  } catch (error) {
+    console.error('Failed to check database status', error);
+    res.status(503).json({
+      database: { status: 'unavailable' },
+      tables: REQUIRED_PROJECT_TABLES.map((name) => ({ name, exists: null })),
+      allTablesPresent: false,
+      message: 'Не удалось подключиться к базе данных.',
+    });
+  } finally {
+    if (client) {
+      await client.end();
+    }
+  }
+});
+
 setupRoutes(app);
 
-async function start(): Promise<void> {
+async function initializeDatabase(): Promise<void> {
   const client = await createDbClient();
 
   try {
@@ -82,14 +213,16 @@ async function start(): Promise<void> {
   } finally {
     await client.end();
   }
+}
 
-  // Запускаем HTTP-сервер после успешной инициализации базы данных.
+function start(): void {
   app.listen(PORT, () => {
     console.log(`🚀 Backend listening at http://localhost:${PORT}`);
   });
+
+  void initializeDatabase().catch((err: unknown) => {
+    console.error('Database initialization failed; the status page remains available', err);
+  });
 }
 
-start().catch((err: unknown) => {
-  console.error('Unexpected error starting server', err);
-  process.exit(1);
-});
+start();

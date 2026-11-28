@@ -37,7 +37,7 @@ function pageFromHash(hash: string): Page {
     || hash === '#equipment-purchases'
     || hash === '#equipment-accounting'
   ) return 'import-substitution'
-  if (hash === '#notes') return 'notes'
+  if (hash === '#notes' || /^#notes-page-\d+$/.test(hash)) return 'notes'
   if (hash === '#primary') return 'primary'
   if (hash === '#contracts') return 'contracts'
   if (hash === '#satellites') return 'satellites'

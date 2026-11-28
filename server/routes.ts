@@ -121,6 +121,10 @@ export function isNotesDocument(value: unknown, root = true): boolean {
         || (attrs.language != null && (typeof attrs.language !== 'string' || !/^[\w+-]{1,40}$/.test(attrs.language)))) return false;
     } else if (node.type === 'taskItem') {
       if (Object.keys(attrs).some((key) => key !== 'checked') || typeof attrs.checked !== 'boolean') return false;
+    } else if (node.type === 'tableRow') {
+      if (Object.keys(attrs).some((key) => key !== 'height')
+        || (attrs.height != null && (!Number.isSafeInteger(attrs.height)
+          || Number(attrs.height) < 25 || Number(attrs.height) > 10_000))) return false;
     } else if (node.type === 'tableCell' || node.type === 'tableHeader') {
       if (Object.keys(attrs).some((key) => !['colspan', 'rowspan', 'colwidth', 'align'].includes(key))
         || ['colspan', 'rowspan'].some((key) => attrs[key] !== undefined

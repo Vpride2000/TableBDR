@@ -2536,10 +2536,49 @@ table.guide-table.gazprom-telecom-grid thead th > button.gazprom-telecom-sort-bu
 
 .notes-rich-editor .tiptap th,
 .notes-rich-editor .tiptap td {
+  position: relative;
+  box-sizing: border-box;
   min-width: 40px;
   padding: 4px 8px;
   border: 1px solid var(--border);
   vertical-align: top;
+}
+
+.notes-rich-editor .tiptap .tableWrapper {
+  overflow-x: auto;
+}
+
+.notes-rich-editor .tiptap .column-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  bottom: 0;
+  z-index: 20;
+  width: 4px;
+  background: var(--accent-border);
+  pointer-events: none;
+}
+
+.notes-rich-editor .tiptap.resize-cursor {
+  cursor: col-resize;
+}
+
+.notes-rich-editor .tiptap th::after,
+.notes-rich-editor .tiptap td::after {
+  position: absolute;
+  right: 0;
+  bottom: -3px;
+  left: 0;
+  z-index: 4;
+  height: 6px;
+  content: '';
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.notes-rich-editor .tiptap th:hover::after,
+.notes-rich-editor .tiptap td:hover::after {
+  background: var(--accent-border);
 }
 
 .notes-rich-editor .tiptap th {

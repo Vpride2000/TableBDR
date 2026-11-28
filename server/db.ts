@@ -6,6 +6,49 @@ import XLSX from 'xlsx';
 // Возвращает DATE как строку 'YYYY-MM-DD', чтобы избежать сдвига даты при конвертации часовых поясов
 types.setTypeParser(1082, (val: string) => val);
 
+export const REQUIRED_PROJECT_TABLES = [
+  'GN_department',
+  'GN_budget_network_item',
+  'PAO__budget_network_item',
+  'GN_contractor',
+  'GN_dogovor',
+  'GN_departament_object',
+  'GN_primary_documents',
+  'GN_primary_document_objects',
+  'GN_primary_document_budget_items',
+  'GN_primary_document_pao_budget_items',
+  'GN_primary_document_expense_departments',
+  'GN_primary_document_months',
+  'GN_invest_okdp_tko_is_prit',
+  'GN_invest_ogruz_rekvizit',
+  'GN_equipment_manufacturer',
+  'GN_equipment_type',
+  'GN_import_substitution_history',
+  'GN_equipment_model',
+  'GN_contracts',
+  'GN_gazprom_telecom',
+  'GN_invest_program',
+  'GN_contract_additional_agreements',
+  'GN_bdr',
+  'GN_bdr_objects',
+  'GN_bdr_limit_calculation',
+  'GN_satellite_gt_numbers',
+  'GN_cellular_account',
+  'GN_satellites',
+  'GN_satellite_xml_monthly',
+  'GN_cellular_identifier',
+  'GN_cellular_tariff_plan',
+  'GN_cellular',
+  'GN_import_substitution',
+  'app_notes_notebooks',
+  'app_notes_sections',
+  'app_notes_pages',
+  'app_notes_tags',
+  'app_notes_page_tags',
+  'app_dashboard_tile_statuses',
+  'app_dashboard_settings',
+] as const;
+
 // Создает подключение к базе PostgreSQL по переменным окружения.
 export async function createDbClient(): Promise<Client> {
   const client = new Client({
@@ -14,6 +57,7 @@ export async function createDbClient(): Promise<Client> {
     user: process.env.PGUSER || 'postgres',
     password: process.env.PGPASSWORD || '',
     database: process.env.PGDATABASE || 'postgres',
+    connectionTimeoutMillis: 3000,
   });
   await client.connect();
   return client;

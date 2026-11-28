@@ -12,6 +12,7 @@ import {
 import type { JSONContent } from '@tiptap/core'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { noteExtensions } from './noteExtensions'
+import { downloadNoteAsDocx } from './noteDocx'
 import { isSafeNoteLink } from '../../shared/noteFormatting'
 
 type Notebook = { id: number; title: string; position: number; updatedAt: string }
@@ -85,6 +86,13 @@ function normalizeNotesIndex(value: NotesIndex): NotesIndex {
   }
 }
 
+function pageIdFromHash(hash: string): number | null {
+  const match = hash.match(/^#notes-page-(\d+)$/)
+  if (!match) return null
+  const pageId = Number(match[1])
+  return Number.isSafeInteger(pageId) && pageId > 0 ? pageId : null
+}
+
 export default function NotesPage(): React.ReactElement {
   const [index, setIndex] = useState<NotesIndex>({ notebooks: [], sections: [], pages: [] })
   const [selectedNotebookId, setSelectedNotebookId] = useState<number | null>(null)
@@ -95,6 +103,7 @@ export default function NotesPage(): React.ReactElement {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [pageError, setPageError] = useState<{ pageId: number; message: string } | null>(null)
+  const [sharedPageNotFound, setSharedPageNotFound] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState<SearchResult[]>([])
   const [searching, setSearching] = useState(false)
@@ -108,6 +117,7 @@ export default function NotesPage(): React.ReactElement {
   const [creating, setCreating] = useState(false)
   const [pendingRestores, setPendingRestores] = useState<PendingRestore[]>([])
   const [restoringKey, setRestoringKey] = useState<number | null>(null)
+  const [sharedPageId, setSharedPageId] = useState<number | null>(() => pageIdFromHash(window.location.hash))
   const workspaceRef = useRef<HTMLDivElement>(null)
   const notebooksPanelRef = useRef<HTMLElement>(null)
   const pagesPanelRef = useRef<HTMLElement>(null)
@@ -166,6 +176,32 @@ export default function NotesPage(): React.ReactElement {
       })
     return () => { isMounted = false }
   }, [loadIndex])
+
+  useEffect(() => {
+    function handleHashChange(): void {
+      setSharedPageId(pageIdFromHash(window.location.hash))
+      setSharedPageNotFound(false)
+    }
+
+    window.addEventListener('hashchange', handleHashChange)
+    return () => window.removeEventListener('hashchange', handleHashChange)
+  }, [])
+
+  useEffect(() => {
+    if (loading || sharedPageId == null) return
+
+    const sharedPage = index.pages.find((item) => item.id === sharedPageId)
+    const section = sharedPage && index.sections.find((item) => item.id === sharedPage.sectionId)
+    setSharedPageId(null)
+    if (!sharedPage || !section) {
+      setSharedPageNotFound(true)
+      return
+    }
+
+    setSelectedNotebookId(section.notebookId)
+    setSelectedSectionId(section.id)
+    setSelectedPageId(sharedPage.id)
+  }, [index, loading, sharedPageId])
 
   const activeNotebookId = selectedNotebookId != null && index.notebooks.some((item) => item.id === selectedNotebookId)
     ? selectedNotebookId
@@ -250,12 +286,14 @@ export default function NotesPage(): React.ReactElement {
   }, [])
 
   function selectPage(page: PageSummary): void {
+    setSharedPageNotFound(false)
     setSelectedNotebookId(index.sections.find((section) => section.id === page.sectionId)?.notebookId ?? activeNotebookId)
     setSelectedSectionId(page.sectionId)
     setSelectedPageId(page.id)
   }
 
   function beginCreate(kind: CreateKind): void {
+    setSharedPageNotFound(false)
     setCreateKind(kind)
     setCreateTitle(kind === 'page' ? 'Новая страница' : '')
     setCreateError(null)
@@ -535,6 +573,7 @@ export default function NotesPage(): React.ReactElement {
                   <li key={notebook.id}>
                     <div className={`notes-nav-item${activeNotebookId === notebook.id ? ' is-selected' : ''}`}>
                       <button type="button" className="notes-nav-label" onClick={() => {
+                        setSharedPageNotFound(false)
                         setSelectedNotebookId(notebook.id)
                         setSelectedSectionId(sections[0]?.id ?? null)
                         setSelectedPageId(null)
@@ -559,6 +598,7 @@ export default function NotesPage(): React.ReactElement {
                           <li key={section.id}>
                             <div className={`notes-nav-item notes-section-item${activeSectionId === section.id ? ' is-selected' : ''}`}>
                               <button type="button" className="notes-nav-label" onClick={() => {
+                                setSharedPageNotFound(false)
                                 setSelectedSectionId(section.id)
                                 setSelectedPageId(null)
                               }}>
@@ -652,14 +692,15 @@ export default function NotesPage(): React.ReactElement {
           />
 
           <main className="notes-editor-panel notes-panel">
-            {pageLoading && <p className="hint">Загрузка страницы…</p>}
-            {currentPageError && (
+            {sharedPageNotFound && <p className="hint hint--error">Страница из ссылки не найдена или удалена.</p>}
+            {!sharedPageNotFound && pageLoading && <p className="hint">Загрузка страницы…</p>}
+            {!sharedPageNotFound && currentPageError && (
               <div>
                 <p className="hint hint--error">{currentPageError}</p>
                 <button type="button" onClick={() => setPageLoadAttempt((attempt) => attempt + 1)}>Повторить загрузку</button>
               </div>
             )}
-            {!pageLoading && !currentPageError && activePage?.id === activePageId && (
+            {!sharedPageNotFound && !pageLoading && !currentPageError && activePage?.id === activePageId && (
               <NoteEditor
                 key={activePage.id}
                 page={activePage}
@@ -667,7 +708,7 @@ export default function NotesPage(): React.ReactElement {
                 onDelete={() => void deleteItem('page', activePage)}
               />
             )}
-            {!pageLoading && !currentPageError && activePageId == null && (
+            {!sharedPageNotFound && !pageLoading && !currentPageError && activePageId == null && (
               <div className="notes-editor-empty">Выберите страницу или создайте новую.</div>
             )}
           </main>
@@ -800,12 +841,16 @@ function NoteEditor({
   const [saveState, setSaveState] = useState<'saved' | 'unsaved' | 'saving' | 'error'>('saved')
   const [saveError, setSaveError] = useState('')
   const [formatError, setFormatError] = useState('')
+  const [exportError, setExportError] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const [shareMessage, setShareMessage] = useState<{ text: string; isError: boolean } | null>(null)
   const [saveAttempt, setSaveAttempt] = useState(0)
   const [pasteOptionsVisible, setPasteOptionsVisible] = useState(false)
   const pendingPasteOptionsRef = useRef<{ from: number; to: number; text: string } | null>(null)
   const skipPasteOptionsRef = useRef(false)
   const skipFirstSave = useRef(true)
   const saveQueue = useRef(Promise.resolve())
+  const rowResizeRef = useRef<{ rowPosition: number; startY: number; startHeight: number } | null>(null)
 
   const editor = useEditor({
     extensions: noteExtensions,
@@ -844,6 +889,50 @@ function NoteEditor({
       }
     },
   })
+
+  function startRowResize(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (!editor || event.button !== 0 || !(event.target instanceof HTMLElement)) return
+    const row = event.target.closest('tr')
+    if (!row || !event.currentTarget.contains(row)) return
+    const rowBounds = row.getBoundingClientRect()
+    if (Math.abs(rowBounds.bottom - event.clientY) > 5) return
+
+    const position = editor.view.posAtDOM(row, 0)
+    const resolvedPosition = editor.state.doc.resolve(position)
+    let rowDepth = resolvedPosition.depth
+    while (rowDepth > 0 && resolvedPosition.node(rowDepth).type.name !== 'tableRow') {
+      rowDepth -= 1
+    }
+    if (rowDepth === 0 || resolvedPosition.node(rowDepth).type.name !== 'tableRow') return
+
+    rowResizeRef.current = {
+      rowPosition: resolvedPosition.before(rowDepth),
+      startY: event.clientY,
+      startHeight: rowBounds.height,
+    }
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function moveRowResize(event: ReactPointerEvent<HTMLDivElement>): void {
+    const resize = rowResizeRef.current
+    if (!editor || !resize) return
+
+    const row = editor.state.doc.nodeAt(resize.rowPosition)
+    if (!row || row.type.name !== 'tableRow') {
+      rowResizeRef.current = null
+      return
+    }
+
+    const height = Math.min(10_000, Math.max(25, Math.round(resize.startHeight + event.clientY - resize.startY)))
+    if (row.attrs.height === height) return
+    editor.view.dispatch(editor.state.tr.setNodeMarkup(resize.rowPosition, undefined, { ...row.attrs, height }))
+    event.preventDefault()
+  }
+
+  function finishRowResize(): void {
+    rowResizeRef.current = null
+  }
 
   function dismissPasteOptions(): void {
     pendingPasteOptionsRef.current = null
@@ -933,6 +1022,37 @@ function NoteEditor({
     }
   }
 
+  async function copyPageLink(): Promise<void> {
+    const pageUrl = new URL(window.location.href)
+    pageUrl.hash = `notes-page-${page.id}`
+
+    try {
+      await navigator.clipboard.writeText(pageUrl.toString())
+      setShareMessage({ text: 'Ссылка скопирована.', isError: false })
+    } catch {
+      const promptWasDismissed = window.prompt('Скопируйте ссылку на страницу', pageUrl.toString()) === null
+      setShareMessage({
+        text: promptWasDismissed
+          ? 'Не удалось скопировать ссылку автоматически.'
+          : 'Ссылка показана в диалоговом окне для копирования.',
+        isError: true,
+      })
+    }
+  }
+
+  async function downloadDocx(): Promise<void> {
+    if (exporting) return
+    setExporting(true)
+    setExportError('')
+    try {
+      await downloadNoteAsDocx(title, content)
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : 'Не удалось скачать страницу в DOCX.')
+    } finally {
+      setExporting(false)
+    }
+  }
+
   const toolbarButton = (
     label: string,
     active: boolean,
@@ -1011,12 +1131,39 @@ function NoteEditor({
         {editor?.isActive('table') && (
           <>
             {toolbarButton('+ Строка', false, () => editor.chain().focus().addRowAfter().run(), false, '+стр')}
-            {toolbarButton('− Строка', false, () => editor.chain().focus().deleteRow().run(), false, '−стр')}
+            {toolbarButton('Удалить строку', false, () => editor.chain().focus().deleteRow().run())}
             {toolbarButton('+ Столбец', false, () => editor.chain().focus().addColumnAfter().run(), false, '+стб')}
-            {toolbarButton('− Столбец', false, () => editor.chain().focus().deleteColumn().run(), false, '−стб')}
-            {toolbarButton('Удалить таблицу', false, () => editor.chain().focus().deleteTable().run(), false, '×▦')}
+            {toolbarButton('Удалить столбец', false, () => editor.chain().focus().deleteColumn().run())}
+            {toolbarButton('Удалить таблицу', false, () => {
+              if (window.confirm('Вы уверены, что хотите удалить таблицу?')) {
+                editor.chain().focus().deleteTable().run()
+              }
+            }, false, '×▦')}
           </>
         )}
+        <button
+          type="button"
+          aria-label="Скопировать ссылку на страницу"
+          title="Скопировать ссылку на страницу"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => void copyPageLink()}
+        >
+          Поделиться
+        </button>
+        <button
+          type="button"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => void downloadDocx()}
+          disabled={exporting}
+        >
+          {exporting ? 'Создание DOCX…' : 'Скачать DOCX'}
+        </button>
+        {shareMessage && (
+          <span className={`notes-save-state${shareMessage.isError ? ' is-error' : ''}`} role="status">
+            {shareMessage.text}
+          </span>
+        )}
+        {exportError && <span className="notes-save-state is-error" role="alert">{exportError}</span>}
         <span className={`notes-save-state${saveState === 'error' ? ' is-error' : ''}`} title={saveError}>
           {saveState === 'saving' ? 'Сохранение…'
             : saveState === 'unsaved' ? 'Есть изменения'
@@ -1025,7 +1172,17 @@ function NoteEditor({
         {saveState === 'error' && (
           <button type="button" onClick={() => setSaveAttempt((attempt) => attempt + 1)}>Повторить</button>
         )}
-        <button type="button" className="notes-delete-page" onClick={onDelete}>Удалить страницу</button>
+        <button
+          type="button"
+          className="notes-delete-page"
+          aria-label="Удалить страницу"
+          title="Удалить страницу"
+          onClick={onDelete}
+        >
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M3 4h10M6 4V2.5h4V4M5 4.5l.5 9h5l.5-9M7 7v4M9 7v4" />
+          </svg>
+        </button>
       </div>
       {pasteOptionsVisible && (
         <div className="notes-paste-options" role="group" aria-label="Варианты вставки">
@@ -1070,7 +1227,15 @@ function NoteEditor({
           placeholder="Добавить тег и нажать Enter"
         />
       </div>
-      <EditorContent editor={editor} className="notes-rich-editor" />
+      <EditorContent
+        editor={editor}
+        className="notes-rich-editor"
+        onPointerDownCapture={startRowResize}
+        onPointerMove={moveRowResize}
+        onPointerUp={finishRowResize}
+        onPointerCancel={finishRowResize}
+        onLostPointerCapture={finishRowResize}
+      />
     </div>
   )
 }
