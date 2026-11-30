@@ -277,9 +277,13 @@ p {
   background-color: #fef3c7;
 }
 
-.status-cell--inactive,
-.primary-table__editing-row > td.status-cell--inactive {
+.status-cell--inactive {
   background-color: #f3e8e8;
+}
+
+.primary-table td.status-cell--inactive,
+.primary-table__editing-row > td.status-cell--inactive {
+  background-color: #fce7f3;
 }
 
 .status-select {

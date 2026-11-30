@@ -4,6 +4,7 @@ import { fetchReferences } from '../utils/referenceRequests'
 import { startColumnResize } from '../utils/columnResize'
 import { displayLookupLabel } from '../utils/lookupOptions'
 import { formatDateDisplay, normalizeDateValue } from './contractDates'
+import ContractStateCell from './ContractStateCell'
 
 // Страница управления договорами.
 // Загружает справочники, отображает список договоров и позволяет сохранять изменения.
@@ -25,6 +26,7 @@ type ContractRow = {
   GN_contract_department?: string
   GN_contract_side?: string
   GN_contract_asez_number?: string
+  GN_contract_remaining_limit: number | null
   GN_dogovor_note?: string
   GN_dogovor_signer?: string
 }
@@ -72,7 +74,6 @@ const ACTIVE_DISPLAY_COLUMNS = DISPLAY_COLUMNS.filter((column) => ![
   'GN_contract_status_updated_at',
 ].includes(column.key))
 const ACTIVE_DISPLAY_COLUMN_KEYS = new Set(ACTIVE_DISPLAY_COLUMNS.map((column) => column.key))
-const ACTIVE_TABLE_COLSPAN = ACTIVE_DISPLAY_COLUMNS.length + 4
 const CONTRACT_FILTERS_STORAGE_KEY = 'contracts-active-column-filters'
 const CONTRACT_COLUMN_WIDTHS_STORAGE_KEY = 'contracts-active-column-widths'
 const ATTENTION_FILTER_KEY = 'attentionOnly'
@@ -81,8 +82,10 @@ const ACTIVE_TABLE_COLUMN_KEYS = [
   ...ACTIVE_DISPLAY_COLUMNS.map((column) => column.key),
   'term-months',
   'agreements',
+  'remaining-limit',
   'dogovor-note',
 ]
+const ACTIVE_TABLE_COLSPAN = ACTIVE_TABLE_COLUMN_KEYS.length
 const CONTRACT_CONTROL_UPDATED_KEY = 'contracts-control-updated'
 
 const MONTHS_SHORT_RU = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']
@@ -124,6 +127,14 @@ function mapLookupOptions(rows: Row[], valueKey: string, labelKey: string): Look
 }
 
 function toRow(data: Row): ContractRow {
+  const rawRemainingLimit = data.GN_contract_remaining_limit
+  const remainingLimit = rawRemainingLimit == null || rawRemainingLimit === ''
+    ? null
+    : Number(rawRemainingLimit)
+  if (remainingLimit !== null && !Number.isFinite(remainingLimit)) {
+    throw new Error('Некорректный остаток лимита договора')
+  }
+
   return {
     GN_contract_id: Number(data.GN_contract_id ?? 0),
     GN_contract_contractor_FK: Number(data.GN_contract_contractor_FK ?? 0),
@@ -139,6 +150,7 @@ function toRow(data: Row): ContractRow {
     GN_contract_department: String(data.GN_contract_department ?? ''),
     GN_contract_side: String(data.GN_contract_side ?? ''),
     GN_contract_asez_number: String(data.GN_contract_asez_number ?? ''),
+    GN_contract_remaining_limit: remainingLimit,
     GN_dogovor_note: String(data.GN_dogovor_note ?? ''),
     GN_dogovor_signer: String(data.GN_dogovor_signer ?? ''),
   }
@@ -314,6 +326,31 @@ export default function ContractsPage({ onOpenContract }: { onOpenContract: (con
     })
   }
 
+  async function saveContractState(contractId: number, state: string): Promise<void> {
+    const response = await fetch(`/api/gn/contracts/${contractId}/state`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state }),
+    })
+    if (!response.ok) throw new Error(formatHttpError(response.status))
+    const updated = await response.json() as { state?: unknown; statusUpdatedAt?: unknown }
+    if (typeof updated.state !== 'string' || typeof updated.statusUpdatedAt !== 'string') {
+      throw new Error('Сервер вернул некорректное состояние договора')
+    }
+    const statusUpdatedAt = normalizeDateValue(updated.statusUpdatedAt)
+    const updatedState = updated.state
+    const updateRows = (current: ContractRow[]) => current.map((row) => row.GN_contract_id === contractId
+      ? { ...row, GN_contract_state: updatedState, GN_contract_status_updated_at: statusUpdatedAt }
+      : row)
+    setRows(updateRows)
+    setArchiveRows(updateRows)
+    try {
+      localStorage.setItem(CONTRACT_CONTROL_UPDATED_KEY, `${Date.now()}-${Math.random()}`)
+    } catch (storageError) {
+      console.error('Не удалось уведомить другие окна об изменении договора', storageError)
+    }
+  }
+
   useEffect(() => {
     async function load(): Promise<void> {
       setLoading(true)
@@ -412,6 +449,7 @@ export default function ContractsPage({ onOpenContract }: { onOpenContract: (con
               description: agreement.GN_additional_agreement_description,
               amount: agreement.GN_additional_agreement_amount,
               contractName,
+              contractId: Number(agreement.GN_contract_id_FK),
               department: departmentsByContract[contractId] || '',
             })
           }
@@ -817,6 +855,7 @@ export default function ContractsPage({ onOpenContract }: { onOpenContract: (con
           date: String(created.GN_contract_sed_launch_date || new Date().toISOString().slice(0, 10)),
           description: `Договор: ${contractName}`,
           contractName,
+          contractId: Number(created.GN_contract_id),
         },
         ...prev,
       ])
@@ -907,6 +946,7 @@ export default function ContractsPage({ onOpenContract }: { onOpenContract: (con
                   <thead>
                     <tr>
                       <th>№</th>
+                      <th>Контрагент</th>
                       <th>Тип</th>
                       <th>Подразделение</th>
                       <th>Номер</th>
@@ -919,9 +959,15 @@ export default function ContractsPage({ onOpenContract }: { onOpenContract: (con
                   <tbody>
                     {pendingDocuments.map((doc, rowIndex) => {
                       const isEditingDoc = editingPendingDocId === doc.id && draftPendingDoc != null
+                      const contract = rows.find((row) => row.GN_contract_id === doc.contractId)
                       return (
                         <tr key={doc.id}>
                           <td className="invest-program-row-number">{rowIndex + 1}</td>
+                          <td>
+                            <span className="invest-program-cell-text">
+                              {contract ? displayLookupLabel(contractorOptions, contract.GN_contract_contractor_FK) : ''}
+                            </span>
+                          </td>
                           <td>
                             <span className={`doc-type-badge ${doc.type === 'contract' ? 'doc-type-badge--contract' : 'doc-type-badge--agreement'}`}>
                               {doc.type === 'contract' ? 'Договор' : 'Доп. соглашение'}
@@ -1056,6 +1102,16 @@ export default function ContractsPage({ onOpenContract }: { onOpenContract: (con
                     />
                   </th>
                   <th className="contracts-resizable-header">
+                    Остаток лимита
+                    <span
+                      className="contracts-column-resizer"
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label="Изменить ширину столбца Остаток лимита"
+                      onPointerDown={(event) => startActiveColumnResize(event, 'remaining-limit')}
+                    />
+                  </th>
+                  <th className="contracts-resizable-header">
                     Примечание
                     <span
                       className="contracts-column-resizer"
@@ -1093,6 +1149,7 @@ export default function ContractsPage({ onOpenContract }: { onOpenContract: (con
                   </td>
                   <td></td>
                   <td></td>
+                  <td></td>
                 </tr>
               </thead>
               <tbody>
@@ -1103,6 +1160,13 @@ export default function ContractsPage({ onOpenContract }: { onOpenContract: (con
                       <tr key={`contract-${row.GN_contract_id}`}>
                     <td className="invest-program-row-number">{rowIndex + 1}</td>
                     {ACTIVE_DISPLAY_COLUMNS.map((column) => {
+                        if (column.key === 'GN_contract_state') {
+                          return (
+                            <td key={column.key}>
+                              <ContractStateCell contractId={row.GN_contract_id} value={row.GN_contract_state} onSave={saveContractState} />
+                            </td>
+                          )
+                        }
                         if (column.kind === 'lookup') {
                           const options = column.key === 'GN_contract_contractor_FK' ? contractorOptions : dogovorOptions
                           const label = displayLookupLabel(options, row[column.key as keyof ContractRow])
@@ -1206,6 +1270,14 @@ export default function ContractsPage({ onOpenContract }: { onOpenContract: (con
                             </div>
                           )
                         })()}
+                      </td>
+                      <td>
+                        <span className={row.GN_contract_remaining_limit !== null && row.GN_contract_remaining_limit < 0 ? 'hint--error' : undefined}>
+                          {row.GN_contract_remaining_limit === null ? '—' : row.GN_contract_remaining_limit.toLocaleString('ru-RU', {
+                            style: 'currency',
+                            currency: 'RUB',
+                          })}
+                        </span>
                       </td>
                       <td>
                         <span
@@ -1398,6 +1470,13 @@ export default function ContractsPage({ onOpenContract }: { onOpenContract: (con
                           <tr key={`archive-contract-${row.GN_contract_id}`}>
                             <td className="invest-program-row-number">{rowIndex + 1}</td>
                             {DISPLAY_COLUMNS.map((column) => {
+                              if (column.key === 'GN_contract_state') {
+                                return (
+                                  <td key={column.key}>
+                                    <ContractStateCell contractId={row.GN_contract_id} value={row.GN_contract_state} onSave={saveContractState} />
+                                  </td>
+                                )
+                              }
                               if (column.kind === 'lookup') {
                                 const options = column.key === 'GN_contract_contractor_FK' ? contractorOptions : dogovorOptions
                                 const label = displayLookupLabel(options, row[column.key as keyof ContractRow])

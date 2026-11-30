@@ -1736,6 +1736,36 @@ export function setupRoutes(app: Express): void {
     }
   });
 
+  app.patch('/api/gn/contracts/:id/state', async (req: Request, res: Response): Promise<void> => {
+    const id = Number(req.params.id);
+    const state: unknown = req.body?.state;
+    if (!Number.isSafeInteger(id) || id <= 0 || typeof state !== 'string') {
+      res.status(400).json({ error: 'Invalid contract state' });
+      return;
+    }
+
+    const client = await createDbClient();
+    try {
+      const result = await client.query(
+        `UPDATE "GN_contracts"
+         SET "GN_contract_state" = $1, "GN_contract_status_updated_at" = CURRENT_DATE
+         WHERE "GN_contract_id" = $2
+         RETURNING "GN_contract_state" AS state, "GN_contract_status_updated_at" AS "statusUpdatedAt"`,
+        [state, id]
+      );
+      if (result.rowCount === 0) {
+        res.status(404).json({ error: 'Contract not found' });
+        return;
+      }
+      res.json(result.rows[0]);
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to update contract state' });
+    } finally {
+      await client.end();
+    }
+  });
+
   app.put('/api/gn/contracts/:id', async (req: Request, res: Response): Promise<void> => {
     const id = Number(req.params.id);
     const payload = req.body as {

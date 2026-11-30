@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { formatBudgetDepartment } from './budgetDepartment';
 import { formatBdrObjectNames } from './bdrObjects';
+import { normalizePersonalAccount } from '../utils/primaryBdr';
 
 type Row = Record<string, unknown>;
 
@@ -41,6 +42,8 @@ const PREVIOUS_BDR_AMOUNT_COLUMN: Record<string, string> = {
 interface MainBudgetTableContentProps {
   onAddRow: () => void;
   visibleMainColumns: string[];
+  hidePastPeriods: boolean;
+  primaryAccounts: Set<string>;
   filteredData: Row[];
   filteredLimitTotal: number;
   filteredNumericTotals: Record<string, number>;
@@ -76,6 +79,8 @@ interface MainBudgetTableContentProps {
 export default function MainBudgetTableContent({
   onAddRow,
   visibleMainColumns,
+  hidePastPeriods,
+  primaryAccounts,
   filteredData,
   filteredLimitTotal,
   filteredNumericTotals,
@@ -218,7 +223,7 @@ export default function MainBudgetTableContent({
                 aria-label="Добавить строку БДР"
                 title="Добавить строку БДР"
               >+</button>
-            ) : EXTRA_NUMERIC_COLUMNS.has(col) && sourceColumn ? (
+            ) : EXTRA_NUMERIC_COLUMNS.has(col) && sourceColumn && (!hidePastPeriods || visibleMainColumns.includes(sourceColumn)) ? (
               <button
                 type="button"
                 className="budget-copy-button"
@@ -311,15 +316,19 @@ export default function MainBudgetTableContent({
           {filteredData.map((row, i) => {
             const rowId = Number(row['GN_bdr_ID']);
             const isEditing = editingRowId === rowId;
+            const rawAccount = isEditing ? draft['Лицевой счет'] : row['Лицевой счет'];
+            const account = normalizePersonalAccount(typeof rawAccount === 'string' ? rawAccount : null);
 
             return (
               <tr key={i} className={isEditing ? 'editing' : ''}>
                 {visibleMainColumns.map((col) => (
                   <td
                     key={col}
-                    className={groupByColumn.has(col)
-                      ? `${groupByColumn.get(col)?.index === 0 ? 'budget-pair-start ' : ''}${groupByColumn.get(col)?.index === (groupByColumn.get(col)?.group.columns.length ?? 0) - 1 ? 'budget-pair-end' : ''}`.trim()
-                      : undefined}
+                    className={[
+                      groupByColumn.has(col) && groupByColumn.get(col)?.index === 0 ? 'budget-pair-start' : '',
+                      groupByColumn.has(col) && groupByColumn.get(col)?.index === (groupByColumn.get(col)?.group.columns.length ?? 0) - 1 ? 'budget-pair-end' : '',
+                      col === 'Лицевой счет' && account && primaryAccounts.has(account) ? 'status-cell--active' : '',
+                    ].filter(Boolean).join(' ') || undefined}
                     style={{ width: getColumnWidth(col), minWidth: getColumnWidth(col), maxWidth: getColumnWidth(col) }}
                   >
                     {col === 'GN_bdr_ID' ? (

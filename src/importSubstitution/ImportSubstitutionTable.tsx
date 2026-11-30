@@ -333,7 +333,7 @@ export default function ImportSubstitutionTable(): React.ReactElement {
   }
 
   return (
-    <div className="import-substitution-table-wrap">
+    <div>
       <ExcelActionToolbar
         className="excel-action-toolbar--equipment"
         onReset={() => setFilters({})}
@@ -407,7 +407,7 @@ export default function ImportSubstitutionTable(): React.ReactElement {
         </div>
       )}
 
-      <div className="guide-table-wrap invest-program-table-wrap--narrow import-substitution-table-wrap">
+      <div className="guide-table-wrap invest-program-table-wrap--narrow">
         <table className="guide-table table-compact import-substitution-table">
           <colgroup>
             <col style={{ width: '64px' }} />

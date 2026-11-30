@@ -87,6 +87,12 @@ export default function App() {
   const contractorPopupMatch = window.location.hash.match(/^#contractor-window-(\d+)$/)
   const contractorPopupRowId = contractorPopupMatch ? Number(contractorPopupMatch[1]) : null
   const isContractorPopup = contractorPopupRowId != null && !Number.isNaN(contractorPopupRowId)
+  const primaryObjectPopupMatch = window.location.hash.match(/^#primary-object-window-(\d+(?:-\d+)*)$/)
+  const primaryObjectIds = primaryObjectPopupMatch ? primaryObjectPopupMatch[1].split('-').map(Number) : null
+  const primaryDepartmentPopupMatch = window.location.hash.match(/^#primary-department-window-(\d+)$/)
+  const primaryDepartmentId = primaryDepartmentPopupMatch ? Number(primaryDepartmentPopupMatch[1]) : null
+  const primaryContractorPopupMatch = window.location.hash.match(/^#primary-contractor-window-(\d+)$/)
+  const primaryContractorId = primaryContractorPopupMatch ? Number(primaryContractorPopupMatch[1]) : null
   const [page, setPage] = useState<Page>(() => pageFromHash(window.location.hash))
 
   useEffect(() => {
@@ -109,6 +115,7 @@ export default function App() {
       if (/^#object-window-\d+$/.test(window.location.hash)) return
       if (/^#department-window-\d+$/.test(window.location.hash)) return
       if (/^#contractor-window-\d+$/.test(window.location.hash)) return
+      if (/^#primary-(?:object-window-\d+(?:-\d+)*|(?:department|contractor)-window-\d+)$/.test(window.location.hash)) return
       setPage(pageFromHash(window.location.hash))
     }
 
@@ -248,6 +255,14 @@ export default function App() {
     if (popup) {
       popup.focus()
     }
+  }
+
+  function openPrimaryDetailsWindow(kind: 'object' | 'department' | 'contractor', ids: number[]): boolean {
+    const name = `primary-${kind}-window-${ids.join('-')}`
+    const popup = window.open(`${window.location.pathname}#${name}`, name, 'popup=yes,width=900,height=700,resizable=yes,scrollbars=yes')
+    if (!popup) return false
+    popup.focus()
+    return true
   }
 
   // Открывает попап-окно сводной таблицы по подразделениям.
@@ -393,6 +408,18 @@ export default function App() {
     return <PrimaryAccountDetailsPage rowId={primaryAccountPopupRowId} />
   }
 
+  if (primaryObjectIds) {
+    return <main><ObjectDetailsPage objectIds={primaryObjectIds} onBack={() => window.close()} /></main>
+  }
+
+  if (primaryDepartmentId !== null) {
+    return <main><DepartmentDetailsPage departmentId={primaryDepartmentId} onBack={() => window.close()} /></main>
+  }
+
+  if (primaryContractorId !== null) {
+    return <main><ContractorDetailsPage contractorId={primaryContractorId} onBack={() => window.close()} /></main>
+  }
+
   if (isObjectPopup && objectPopupRowId != null) {
     return (
       <main>
@@ -489,7 +516,7 @@ export default function App() {
       {page === 'contracts' && <ContractsPage onOpenContract={openContractWindow} />}
       {page === 'notes' && <NotesPage />}
       {page === 'personal-account' && <PersonalAccountPage />}
-      {page === 'primary' && <PrimaryPage onOpenContract={openContractWindow} />}
+      {page === 'primary' && <PrimaryPage onOpenContract={openContractWindow} onOpenDetails={openPrimaryDetailsWindow} />}
     </main>
   )
 }

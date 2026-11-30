@@ -22,6 +22,7 @@ type Lookup = {
   contractorId?: number
   contractWindowId?: number
   contractRemainingLimit?: number | null
+  contractVat?: string | null
   date?: string
   departmentIds?: number[]
 }
@@ -74,8 +75,9 @@ type MonthDraft = Pick<Draft, 'amountWithVat' | 'sedLaunched' | 'acceptedIn1C' |
 type ColumnKey = 'department' | 'objects' | 'contractor' | 'contract' | 'expenseDepartment' | 'budgetItem' | 'bdr26Corr' | 'personalAccount' | 'generalNote' | 'amountWithVat' | 'sedLaunched' | 'acceptedIn1C' | 'note'
 type ColumnWidthKey = ColumnKey | `${PrimaryMonth}:${ColumnKey}`
 type Column = { key: ColumnKey; label: string }
+type ContractDetails = { contractWindowId: number; contractRemainingLimit: number | null; contractVat: string | null }
 
-const BDR_COLUMN: Column = { key: 'bdr26Corr', label: 'БДР26корр' }
+const BDR_COLUMN: Column = { key: 'bdr26Corr', label: 'Исполнение бюджета' }
 const GENERAL_NOTE_COLUMN: Column = { key: 'generalNote', label: 'Общее примечания' }
 const BASE_COLUMNS: Column[] = [
   { key: 'department', label: 'Подписант (расходы)' },
@@ -149,19 +151,41 @@ function labelList(values: Lookup[]): string {
   return values.map(({ label }) => label).join('; ')
 }
 
+function getContractDetailsByDogovor(rows: Record<string, unknown>[]): Map<number, ContractDetails> {
+  const details = new Map<number, ContractDetails>()
+  rows.forEach((row) => {
+    const dogovorId = Number(row.GN_contract_dogovor_FK)
+    const contractId = Number(row.GN_contract_id)
+    const rawRemainingLimit = row.GN_contract_remaining_limit
+    const contractRemainingLimit = rawRemainingLimit === null || rawRemainingLimit === undefined || rawRemainingLimit === ''
+      ? null
+      : Number(rawRemainingLimit)
+    if (contractRemainingLimit !== null && !Number.isFinite(contractRemainingLimit)) {
+      throw new Error('Некорректный остаток лимита договора')
+    }
+    const vat = row.GN_contract_vat
+    if (vat != null && typeof vat !== 'string') throw new Error('Некорректная ставка НДС договора')
+    if (Number.isSafeInteger(dogovorId) && Number.isSafeInteger(contractId) && !details.has(dogovorId)) {
+      details.set(dogovorId, { contractWindowId: contractId, contractRemainingLimit, contractVat: vat ?? null })
+    }
+  })
+  return details
+}
+
 function renderBdrProgress(
   summary: { amount: number; count: number } | null,
   amounts: Array<number | string | null | undefined>,
   contractRemainingLimit: number | null,
+  contractVat: string | null | undefined,
 ): React.ReactElement {
   const budget = summary?.amount ?? null
-  const { total, percent } = primaryBdrProgress(budget, amounts)
+  const { total, percent } = primaryBdrProgress(budget, amounts, contractVat)
   const filled = percent === null ? 0 : Math.max(0, Math.min(100, percent))
   const details = [
     `В бюджете по ЛС: ${summary === null ? 'нет данных' : `${formatBdr26Corr(summary.amount)} (${summary.count} стр.)`}`,
-    `Расход за год, с НДС: ${total === null ? 'некорректное значение' : formatBdr26Corr(total)}`,
+    `Расход за год, без НДС: ${total === null ? 'некорректное значение' : formatBdr26Corr(total)}`,
     percent === null ? 'Прогресс не рассчитан' : `Выполнение бюджета по ЛС: ${percent.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}%`,
-    `Остаток лимита договора: ${contractRemainingLimit === null ? 'нет данных' : formatBdr26Corr(contractRemainingLimit)}`,
+    `Остаток лимита договора с НДС: ${contractRemainingLimit === null ? 'нет данных' : formatBdr26Corr(contractRemainingLimit)}`,
   ]
   const description = details.join('\n')
   return (
@@ -179,7 +203,7 @@ function renderBdrProgress(
       </span>
       {details.map((line) => (
         <div key={line}>
-          {line.startsWith('Остаток лимита договора:') ? <em>{line}</em> : line}
+          {line.startsWith('Остаток лимита договора с НДС:') ? <em>{line}</em> : line}
         </div>
       ))}
     </>
@@ -190,7 +214,10 @@ function monthLabel(month: PrimaryMonth): string {
   return PRIMARY_MONTHS.find((item) => item.key === month)?.label ?? month
 }
 
-export default function PrimaryPage({ onOpenContract }: { onOpenContract: (contractId: number) => void }): React.ReactElement {
+export default function PrimaryPage({ onOpenContract, onOpenDetails }: {
+  onOpenContract: (contractId: number) => void
+  onOpenDetails: (kind: 'object' | 'department' | 'contractor', ids: number[]) => boolean
+}): React.ReactElement {
   const [rows, setRows] = useState<PrimaryDocument[]>([])
   const [departments, setDepartments] = useState<Lookup[]>([])
   const [contractors, setContractors] = useState<Lookup[]>([])
@@ -213,6 +240,7 @@ export default function PrimaryPage({ onOpenContract }: { onOpenContract: (contr
   const [error, setError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [bdrRefreshError, setBdrRefreshError] = useState<string | null>(null)
+  const [contractRefreshError, setContractRefreshError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [importFile, setImportFile] = useState<File | null>(null)
   const [importPopup, setImportPopup] = useState<HTMLElement | null>(null)
@@ -222,6 +250,8 @@ export default function PrimaryPage({ onOpenContract }: { onOpenContract: (contr
   const [expandedMonths, setExpandedMonths] = useState<Partial<Record<PrimaryMonth, boolean>>>({})
   const resizeRef = useRef<{ key: ColumnWidthKey; startX: number; startWidth: number } | null>(null)
   const bdrRequestRef = useRef(0)
+  const contractRequestRef = useRef(0)
+  const contractDetailsRef = useRef(new Map<number, ContractDetails>())
   const importPopupRef = useRef<Window | null>(null)
   const paymentPopupRef = useRef<Window | null>(null)
   const importSavingRef = useRef(false)
@@ -318,6 +348,7 @@ export default function PrimaryPage({ onOpenContract }: { onOpenContract: (contr
     setError(null)
     setActionError(null)
     const bdrRequest = ++bdrRequestRef.current
+    const contractRequest = ++contractRequestRef.current
     try {
       const responses = await Promise.all([
         fetch('/api/primary', { cache: 'no-store' }),
@@ -345,28 +376,17 @@ export default function PrimaryPage({ onOpenContract }: { onOpenContract: (contr
           : [Number(row.GN_department_FK)].filter(Number.isSafeInteger),
       })))
       const contractorNames = new Map(contractorRows.map((row) => [Number(row.GN_c_id), String(row.GN_contarctor ?? '')]))
-      const contractDetailsByDogovor = new Map<number, { contractWindowId: number; contractRemainingLimit: number | null }>()
-      contractRegistryRows.forEach((row) => {
-        const dogovorId = Number(row.GN_contract_dogovor_FK)
-        const contractId = Number(row.GN_contract_id)
-        const rawRemainingLimit = row.GN_contract_remaining_limit
-        const contractRemainingLimit = rawRemainingLimit === null || rawRemainingLimit === undefined || rawRemainingLimit === ''
-          ? null
-          : Number(rawRemainingLimit)
-        if (contractRemainingLimit !== null && !Number.isFinite(contractRemainingLimit)) {
-          throw new Error('Некорректный остаток лимита договора')
-        }
-        if (Number.isSafeInteger(dogovorId) && Number.isSafeInteger(contractId) && !contractDetailsByDogovor.has(dogovorId)) {
-          contractDetailsByDogovor.set(dogovorId, { contractWindowId: contractId, contractRemainingLimit })
-        }
-      })
+      if (contractRequest === contractRequestRef.current) {
+        contractDetailsRef.current = getContractDetailsByDogovor(contractRegistryRows)
+        setContractRefreshError(null)
+      }
       setContracts(contractRows.map((row) => ({
         id: Number(row.GN_dgv_id),
         label: String(row.GN_dogovor ?? ''),
         personalAccount: String(row.GN_dogovor_personal_account ?? ''),
         contractor: contractorNames.get(Number(row.GN_contarctor_FK)) ?? '',
         contractorId: Number(row.GN_contarctor_FK),
-        ...contractDetailsByDogovor.get(Number(row.GN_dgv_id)),
+        ...contractDetailsRef.current.get(Number(row.GN_dgv_id)),
         date: row.GN_dogovor_date ? String(row.GN_dogovor_date) : '',
       })))
       const options = parseBdrOptions(bdrRows)
@@ -400,8 +420,29 @@ export default function PrimaryPage({ onOpenContract }: { onOpenContract: (contr
         }
       }
     }
+    async function refreshContractDetails(): Promise<void> {
+      const request = ++contractRequestRef.current
+      try {
+        const response = await fetch('/api/gn/contracts', { cache: 'no-store' })
+        if (!response.ok) throw new Error(formatHttpError(response.status))
+        const details = getContractDetailsByDogovor(await response.json() as Record<string, unknown>[])
+        if (active && request === contractRequestRef.current) {
+          contractDetailsRef.current = details
+          setContracts((current) => current.map((contract) => {
+            const detail = details.get(contract.id)
+            return { ...contract, contractWindowId: detail?.contractWindowId, contractRemainingLimit: detail?.contractRemainingLimit, contractVat: detail?.contractVat }
+          }))
+          setContractRefreshError(null)
+        }
+      } catch (refreshError) {
+        if (active && request === contractRequestRef.current) {
+          setContractRefreshError(refreshError instanceof Error ? refreshError.message : 'Не удалось обновить данные договоров')
+        }
+      }
+    }
     function onStorage(event: StorageEvent): void {
       if (event.key === 'bdr:last-update') void refreshBdrOptions()
+      if (event.key === 'contracts-control-updated') void refreshContractDetails()
     }
     window.addEventListener('storage', onStorage)
     return () => {
@@ -476,8 +517,8 @@ export default function PrimaryPage({ onOpenContract }: { onOpenContract: (contr
           .map(({ key }) => valueFor(row, key)),
         getBdrBudgetItems(budgetItemIndex, row.personalAccount),
       ]
-      const contractRemainingLimit = contracts.find((contract) => contract.id === row.contractId)?.contractRemainingLimit ?? null
-      return primaryBdrSearchText(summary, monthlyAmounts, otherValues, contractRemainingLimit)
+      const contract = contracts.find((item) => item.id === row.contractId)
+      return primaryBdrSearchText(summary, monthlyAmounts, otherValues, contract?.contractRemainingLimit ?? null, contract?.contractVat)
     }
     return rows.filter((row) => {
       if (departmentFilter && String(row.departmentId) !== departmentFilter) return false
@@ -692,8 +733,8 @@ export default function PrimaryPage({ onOpenContract }: { onOpenContract: (contr
       const amounts = row
         ? PRIMARY_MONTHS.map(({ key: month }) => row.monthData[month]?.amountWithVat)
         : [draft.amountWithVat]
-      const contractRemainingLimit = contracts.find((contract) => contract.id === Number(draft.contractId))?.contractRemainingLimit ?? null
-      return renderBdrProgress(summary, amounts, contractRemainingLimit)
+      const contract = contracts.find((item) => item.id === Number(draft.contractId))
+      return renderBdrProgress(summary, amounts, contract?.contractRemainingLimit ?? null, contract?.contractVat)
     }
     if (key === 'department') {
       const selectedDepartment = editingId === null ? null : rows.find((row) => row.id === editingId)?.departmentId
@@ -940,6 +981,18 @@ export default function PrimaryPage({ onOpenContract }: { onOpenContract: (contr
     else setActionError('Не удалось открыть окно детализации. Проверьте настройки всплывающих окон браузера.')
   }
 
+  function openReferenceDetails(kind: 'object' | 'department' | 'contractor', ids: Array<number | null | undefined>): void {
+    if (ids.length === 0 || !ids.every((id): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0)) {
+      setActionError('Не удалось определить данные для открытия сводки.')
+      return
+    }
+    if (!onOpenDetails(kind, ids)) {
+      setActionError('Не удалось открыть окно сводки. Проверьте настройки всплывающих окон браузера.')
+      return
+    }
+    setActionError(null)
+  }
+
   function renderPrimaryValue(row: PrimaryDocument, key: ColumnKey, month?: PrimaryMonth): React.ReactNode {
     if (MONTH_COLUMN_KEYS.has(key)) {
       if (!month) return null
@@ -956,9 +1009,18 @@ export default function PrimaryPage({ onOpenContract }: { onOpenContract: (contr
     }
     if (key === 'department') {
       const expenseDepartment = getBdrExpenseDepartments(expenseDepartmentIndex, String(row.departmentId ?? ''), row.objects.map((object) => String(object.id)), String(row.contractId ?? ''))
-      return formatBudgetDepartment(row.department, expenseDepartment)
+      const department = row.department?.trim()
+      const expenseLabel = formatBudgetDepartment('', expenseDepartment)
+      return (
+        <>
+          {department && <button type="button" className="contract-cell-button" onClick={() => openReferenceDetails('department', [row.departmentId])}>{department}</button>}
+          {expenseLabel && `${department ? ' ' : ''}${expenseLabel}`}
+        </>
+      )
     }
-    if (key === 'objects') return labelList(row.objects)
+    if (key === 'objects') return row.objects.length > 0
+      ? <button type="button" className="contract-cell-button" onClick={() => openReferenceDetails('object', row.objects.map((object) => object.id))}>{labelList(row.objects)}</button>
+      : ''
     if (key === 'expenseDepartment') return getBdrExpenseDepartments(expenseDepartmentIndex, String(row.departmentId ?? ''), row.objects.map((object) => String(object.id)), String(row.contractId ?? ''))
     if (key === 'budgetItem') {
       const fullLabel = getBdrBudgetItems(budgetItemIndex, row.personalAccount)
@@ -972,10 +1034,15 @@ export default function PrimaryPage({ onOpenContract }: { onOpenContract: (contr
           ? monthDrafts[row.id].amountWithVat
           : row.monthData[currentMonth]?.amountWithVat
       ))
-      const contractRemainingLimit = contracts.find((contract) => contract.id === row.contractId)?.contractRemainingLimit ?? null
-      return renderBdrProgress(summary, amounts, contractRemainingLimit)
+      const contract = contracts.find((item) => item.id === row.contractId)
+      return renderBdrProgress(summary, amounts, contract?.contractRemainingLimit ?? null, contract?.contractVat)
     }
-    if (key === 'contractor') return contracts.find((item) => item.id === row.contractId)?.contractor ?? ''
+    if (key === 'contractor') {
+      const contract = contracts.find((item) => item.id === row.contractId)
+      return contract?.contractor
+        ? <button type="button" className="contract-cell-button" onClick={() => openReferenceDetails('contractor', [contract.contractorId])}>{contract.contractor}</button>
+        : ''
+    }
     if (key === 'contract') {
       const contract = contracts.find((item) => item.id === row.contractId)
       const label = contract ? contractLabel(contract) : row.contract ?? ''
@@ -1202,6 +1269,7 @@ export default function PrimaryPage({ onOpenContract }: { onOpenContract: (contr
         {error && <p className="hint hint--error" role="alert">{error}</p>}
         {actionError && <p className="hint hint--error" role="alert">{actionError}</p>}
         {bdrRefreshError && <p className="hint hint--error" role="alert">Не удалось обновить данные БДР: {bdrRefreshError}</p>}
+        {contractRefreshError && <p className="hint hint--error" role="alert">Не удалось обновить данные договоров: {contractRefreshError}</p>}
         {importMessage && <p className="hint">{importMessage}</p>}
         {paymentPopup && createPortal(
           <PrimaryPaymentPlan

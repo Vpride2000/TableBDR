@@ -4,10 +4,10 @@ import { formatDateDisplay, normalizeDateValue } from '../contract/contractDates
 import { aggregateSatelliteRowsByMac, type SatelliteRow } from '../satellites/satelliteXml.js'
 import { startColumnResize } from '../utils/columnResize.js'
 import { displayLookupLabel, mapLookupOptions } from '../utils/lookupOptions.js'
-import { fetchReference, fetchReferences } from '../utils/referenceRequests.js'
+import { fetchReference, fetchReferenceLabels, fetchReferences } from '../utils/referenceRequests.js'
 import { createEquipmentWorkbook } from '../importSubstitution/equipmentExcel.js'
 import { EQUIPMENT_EXCEL_COLUMNS } from '../importSubstitution/equipmentHistory.js'
-import { parseBdrOptions } from '../utils/primaryBdr.js'
+import { getPrimaryPersonalAccounts, normalizePersonalAccount, parseBdrOptions } from '../utils/primaryBdr.js'
 import * as XLSX from 'xlsx'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -15,6 +15,8 @@ import PrimarySearchableSelect from '../components/PrimarySearchableSelect.js'
 import EquipmentOptionPicker from '../importSubstitution/EquipmentOptionPicker.js'
 import PrimaryPaymentPlan from '../components/PrimaryPaymentPlan.js'
 import App from '../App.js'
+import { getPastBdrColumns } from '../utils/dashboardBdrField.js'
+import ContractStateCell from '../contract/ContractStateCell.js'
 
 test('contract dates preserve empty, short and timestamp values', () => {
   assert.equal(normalizeDateValue(null), '')
@@ -26,12 +28,35 @@ test('contract dates preserve empty, short and timestamp values', () => {
   assert.equal(formatDateDisplay('2026-03-05T12:00:00Z'), '05.03.26')
 })
 
+test('contract state cells are editable even when empty', () => {
+  const markup = renderToStaticMarkup(createElement(ContractStateCell, {
+    contractId: 7, value: '', onSave: async () => {},
+  }))
+  assert.match(markup, /aria-label="Изменить состояние договора №7"/)
+  assert.match(markup, />—<\/button>/)
+})
+
 test('lookup options and labels preserve empty and unknown values', () => {
   const options = mapLookupOptions([{ id: 12, name: 'Поставщик' }, { id: null, name: null }], 'id', 'name')
   assert.deepEqual(options, [{ value: '12', label: 'Поставщик' }, { value: '', label: '' }])
   assert.equal(displayLookupLabel(options, 12), 'Поставщик')
   assert.equal(displayLookupLabel(options, 99), '99')
   assert.equal(displayLookupLabel(options, null), '')
+})
+
+test('past BDR periods include both quantity and amount, but not the selected or future periods', () => {
+  assert.deepEqual(getPastBdrColumns('Лимит'), [])
+  assert.deepEqual(getPastBdrColumns('БДР25корр'), ['Кол-во', 'Лимит'])
+  assert.deepEqual(getPastBdrColumns('БДР26'), [
+    'Кол-во', 'Лимит', 'Кол-во БДР25корр', 'БДР25корр',
+  ])
+  assert.deepEqual(getPastBdrColumns('БДР26корр'), [
+    'Кол-во', 'Лимит', 'Кол-во БДР25корр', 'БДР25корр', 'Кол-во БДР26', 'БДР26',
+  ])
+  assert.deepEqual(getPastBdrColumns('БДР27'), [
+    'Кол-во', 'Лимит', 'Кол-во БДР25корр', 'БДР25корр',
+    'Кол-во БДР26', 'БДР26', 'Кол-во БДР26корр', 'БДР26корр',
+  ])
 })
 
 test('reference requests preserve raw responses and network errors', async (context) => {
@@ -50,6 +75,16 @@ test('reference requests preserve raw responses and network errors', async (cont
   assert.deepEqual(requests, [
     '/api/gn/departments', '/api/gn/objects', '/api/gn/dogovors', '/api/gn/contractors',
   ])
+})
+
+test('reference labels resolve selected ids and report missing or unavailable entries', async (context) => {
+  context.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+    if (input === '/api/gn/departments') return new Response('', { status: 503 })
+    return Response.json([{ GN_do_id: 1, GN_departament_object: ' Первый ' }, { GN_do_id: 2, GN_departament_object: 'Второй' }])
+  })
+  assert.deepEqual(await fetchReferenceLabels('objects', [2, 1], 'GN_do_id', 'GN_departament_object'), ['Второй', 'Первый'])
+  await assert.rejects(fetchReferenceLabels('objects', [3], 'GN_do_id', 'GN_departament_object'), /не найдено/)
+  await assert.rejects(fetchReferenceLabels('departments', [1], 'GN_Dep_id', 'GN_department'), /503/)
 })
 
 test('equipment Excel export keeps headers, object arrays, widths and filter', () => {
@@ -81,6 +116,19 @@ test('primary BDR options validate and normalize server rows', () => {
   assert.throws(() => parseBdrOptions([{ ...row, bdr26Corr: '' }]), /Некорректное значение БДР26корр/)
   assert.throws(() => parseBdrOptions([{ ...row, bdr26Count: 0 }]), /Некорректное количество строк БДР26корр/)
   assert.throws(() => parseBdrOptions([{ ...row, objectId: -1 }]), /Некорректные данные БДР/)
+})
+
+test('primary personal accounts match trimmed values and exclude empty and НЕТ', () => {
+  const accounts = getPrimaryPersonalAccounts([
+    { personalAccount: ' 001 ' }, { personalAccount: '001' }, { personalAccount: '' },
+    { personalAccount: ' нет ' }, { personalAccount: null }, { personalAccount: '002' },
+  ])
+  assert.deepEqual([...accounts], ['001', '002'])
+  assert.equal(accounts.has(normalizePersonalAccount(' 001 ') ?? ''), true)
+  assert.equal(accounts.has(normalizePersonalAccount('003') ?? ''), false)
+  assert.equal(normalizePersonalAccount('НЕТ'), null)
+  assert.throws(() => getPrimaryPersonalAccounts([{ personalAccount: 123 }]), /Некорректный лицевой счет/)
+  assert.throws(() => getPrimaryPersonalAccounts({}), /Некорректный список/)
 })
 
 test('extracted form controls retain selected values and accessibility labels', () => {

@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react'
 import { formatHttpError } from '../utils/httpUtils'
+import { fetchReferenceLabels } from '../utils/referenceRequests'
 
 type Row = Record<string, unknown>
 type SummaryCounts = Record<string, number>
 
-interface DepartmentDetailsPageProps {
-  rowId: number
-  onBack: () => void
-}
+type DepartmentDetailsPageProps = ({ rowId: number; departmentId?: never } | { rowId?: never; departmentId: number }) & { onBack: () => void }
 
 function buildSummary(rows: Row[], key: string): SummaryCounts {
   return rows.reduce<SummaryCounts>((acc, row) => {
@@ -18,7 +16,7 @@ function buildSummary(rows: Row[], key: string): SummaryCounts {
   }, {})
 }
 
-export default function DepartmentDetailsPage({ rowId, onBack }: DepartmentDetailsPageProps) {
+export default function DepartmentDetailsPage({ rowId, departmentId, onBack }: DepartmentDetailsPageProps) {
   const [departmentName, setDepartmentName] = useState<string>('')
   const [rows, setRows] = useState<Row[]>([])
   const [summary, setSummary] = useState<{
@@ -43,10 +41,13 @@ export default function DepartmentDetailsPage({ rowId, onBack }: DepartmentDetai
         }
 
         const allRows = (await response.json()) as Row[]
-        const currentRow = allRows.find((row) => Number(row['GN_bdr_ID']) === rowId)
-        if (!currentRow) throw new Error('Строка не найдена')
+        const currentRow = rowId === undefined ? undefined : allRows.find((row) => Number(row['GN_bdr_ID']) === rowId)
+        if (rowId !== undefined && !currentRow) throw new Error('Строка не найдена')
 
-        const deptValue = String(currentRow['Подразделение'] ?? '').trim()
+        if (!currentRow && departmentId === undefined) throw new Error('Подразделение не задано')
+        const deptValue = currentRow
+          ? String(currentRow['Подразделение'] ?? '').trim()
+          : (await fetchReferenceLabels('departments', [Number(departmentId)], 'GN_Dep_id', 'GN_department'))[0]
         if (!deptValue) throw new Error('У строки не задано Подразделение')
 
         const filteredRows = allRows.filter((row) => String(row['Подразделение'] ?? '').trim() === deptValue)
@@ -67,7 +68,7 @@ export default function DepartmentDetailsPage({ rowId, onBack }: DepartmentDetai
     }
 
     void loadDeptSummary()
-  }, [rowId])
+  }, [rowId, departmentId])
 
   return (
     <section className="budget add-row-page object-details-page">

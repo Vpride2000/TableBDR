@@ -61,9 +61,9 @@ export function getBdrPaymentDetails(
   contractId: number | null,
   personalAccount: string | null | undefined,
 ): { contractSubject: string; calculation: string } {
-  const account = validAccount(personalAccount)
+  const account = normalizePersonalAccount(personalAccount)
   if (contractId === null || account === null) return { contractSubject: '', calculation: '' }
-  const matchingRows = rows.filter((row) => row.contractId === contractId && validAccount(row.personalAccount) === account)
+  const matchingRows = rows.filter((row) => row.contractId === contractId && normalizePersonalAccount(row.personalAccount) === account)
   const uniqueValues = (key: 'contractSubject' | 'calculation'): string => [...new Set(
     matchingRows.map((row) => row[key]?.trim()).filter((value): value is string => Boolean(value)),
   )].sort((left, right) => left.localeCompare(right, 'ru')).join('; ')
@@ -93,15 +93,29 @@ export function getBdrExpenseDepartments(
   return [...labels].sort((a, b) => a.localeCompare(b, 'ru')).join('; ')
 }
 
-function validAccount(value: string | null | undefined): string | null {
+export function normalizePersonalAccount(value: string | null | undefined): string | null {
   const account = value?.trim()
   return !account || account.toLocaleUpperCase('ru') === 'НЕТ' ? null : account
+}
+
+export function getPrimaryPersonalAccounts(data: unknown): Set<string> {
+  if (!Array.isArray(data)) throw new Error('Некорректный список первичных документов')
+  const accounts = new Set<string>()
+  for (const row of data) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)
+      || (row.personalAccount !== null && typeof row.personalAccount !== 'string')) {
+      throw new Error('Некорректный лицевой счет в первичных документах')
+    }
+    const account = normalizePersonalAccount(row.personalAccount)
+    if (account) accounts.add(account)
+  }
+  return accounts
 }
 
 export function buildBdrBudgetItemIndex(rows: Array<Pick<BdrExpenseOption, 'personalAccount' | 'budgetItem'>>): Map<string, string[]> {
   const grouped = new Map<string, Set<string>>()
   for (const row of rows) {
-    const account = validAccount(row.personalAccount)
+    const account = normalizePersonalAccount(row.personalAccount)
     const label = row.budgetItem?.trim()
     if (!account || !label) continue
     const labels = grouped.get(account) ?? new Set<string>()
@@ -112,7 +126,7 @@ export function buildBdrBudgetItemIndex(rows: Array<Pick<BdrExpenseOption, 'pers
 }
 
 export function getBdrBudgetItems(index: Map<string, string[]>, personalAccount: string | null | undefined): string {
-  const account = validAccount(personalAccount)
+  const account = normalizePersonalAccount(personalAccount)
   return account ? (index.get(account) ?? []).join('; ') : ''
 }
 
@@ -127,7 +141,7 @@ export function getBdrBudgetItemCodes(items: string): string {
 export function buildBdr26CorrIndex(rows: Array<Pick<BdrExpenseOption, 'personalAccount' | 'bdr26Corr' | 'bdr26Count'>>): Map<string, Bdr26Summary> {
   const index = new Map<string, Bdr26Summary>()
   for (const row of rows) {
-    const account = validAccount(row.personalAccount)
+    const account = normalizePersonalAccount(row.personalAccount)
     if (!account || row.bdr26Corr === null) continue
     index.set(account, { amount: row.bdr26Corr, count: row.bdr26Count })
   }
@@ -138,7 +152,7 @@ export function getBdr26Summary(
   index: Map<string, Bdr26Summary>,
   personalAccount: string | null | undefined,
 ): Bdr26Summary | null {
-  const account = validAccount(personalAccount)
+  const account = normalizePersonalAccount(personalAccount)
   if (!account) return null
   return index.get(account) ?? null
 }
@@ -154,6 +168,7 @@ export function sumBdr26Corr(index: Map<string, Bdr26Summary>, personalAccounts:
 export function primaryBdrProgress(
   budget: number | null,
   monthlyAmounts: Array<number | string | null | undefined>,
+  contractVat?: string | null,
 ): { total: number | null; percent: number | null } {
   let total = 0
   for (const amount of monthlyAmounts) {
@@ -163,6 +178,7 @@ export function primaryBdrProgress(
     total += value
   }
   if (!Number.isFinite(total)) return { total: null, percent: null }
+  if (contractVat === '22%') total /= 1.22
   if (budget === null || !Number.isFinite(budget) || budget <= 0) return { total, percent: null }
   const percent = total / budget * 100
   return { total, percent: Number.isFinite(percent) ? percent : null }
@@ -173,8 +189,9 @@ export function primaryBdrSearchText(
   monthlyAmounts: Array<number | string | null | undefined>,
   otherValues: unknown[],
   contractRemainingLimit: number | null = null,
+  contractVat?: string | null,
 ): string {
-  const { total, percent } = primaryBdrProgress(summary?.amount ?? null, monthlyAmounts)
+  const { total, percent } = primaryBdrProgress(summary?.amount ?? null, monthlyAmounts, contractVat)
   const amountValues = (value: number | null): string[] => value === null
     ? []
     : [String(value), value.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })]
@@ -184,9 +201,9 @@ export function primaryBdrSearchText(
     summary ? `${summary.count} стр.` : '',
     total === null ? 'некорректное значение' : '',
     'в бюджете по лс',
-    'расход за год с ндс',
+    'расход за год без ндс',
     ...amountValues(total),
-    'остаток лимита договора',
+    'остаток лимита договора с ндс',
     ...amountValues(contractRemainingLimit),
     percent === null ? 'прогресс не рассчитан' : `выполнение бюджета по лс ${percent} ${percent.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}%`,
     ...otherValues.map((value) => typeof value === 'string' ? value : String(value ?? '')),

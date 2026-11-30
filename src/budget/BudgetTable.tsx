@@ -7,6 +7,8 @@ import MainBudgetTableContent from './MainBudgetTableContent';
 import ExcelActionToolbar from '../components/ExcelActionToolbar';
 import { formatBudgetDepartment } from './budgetDepartment';
 import { formatBdrObjectNames } from './bdrObjects';
+import { getPastBdrColumns, isDashboardBdrField, type DashboardBdrField } from '../utils/dashboardBdrField';
+import { getPrimaryPersonalAccounts } from '../utils/primaryBdr';
 
 // Компонент таблицы лимитов по услугам связи.
 // Загружает список BDR-строк, поддерживает сортировку, фильтрацию и редактирование строк.
@@ -159,6 +161,11 @@ export default function BudgetTable({ onAddRow: onAddRowProp, onOpenContract, on
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [hidePastPeriods, setHidePastPeriods] = useState(true);
+  const [currentBdrField, setCurrentBdrField] = useState<DashboardBdrField | null>(null);
+  const [bdrFieldError, setBdrFieldError] = useState<string | null>(null);
+  const [primaryAccounts, setPrimaryAccounts] = useState<Set<string>>(new Set());
+  const [primaryAccountsError, setPrimaryAccountsError] = useState<string | null>(null);
 
   function setFilter(column: string, value: string): void {
     setFilters((prev) => ({ ...prev, [column]: value }));
@@ -189,6 +196,68 @@ export default function BudgetTable({ onAddRow: onAddRowProp, onOpenContract, on
   useEffect(() => {
     void loadData();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    let requestId = 0;
+
+    async function loadPrimaryAccounts(): Promise<void> {
+      const currentRequest = ++requestId;
+      try {
+        const response = await fetch('/api/primary', { cache: 'no-store' });
+        if (!response.ok) throw new Error(formatHttpError(response.status));
+        const accounts = getPrimaryPersonalAccounts(await response.json());
+        if (active && currentRequest === requestId) {
+          setPrimaryAccounts(accounts);
+          setPrimaryAccountsError(null);
+        }
+      } catch (requestError) {
+        if (active && currentRequest === requestId) {
+          setPrimaryAccounts(new Set());
+          setPrimaryAccountsError(formatErrorMessage(requestError));
+        }
+      }
+    }
+
+    void loadPrimaryAccounts();
+    window.addEventListener('focus', loadPrimaryAccounts);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', loadPrimaryAccounts);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hidePastPeriods) return;
+    let active = true;
+    let requestId = 0;
+
+    async function loadCurrentBdrField(): Promise<void> {
+      const currentRequest = ++requestId;
+      try {
+        const response = await fetch('/api/dashboard/bdr-field');
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const payload = await response.json() as { field?: unknown };
+        if (!isDashboardBdrField(payload.field)) throw new Error('Сервер вернул неизвестный вариант БДР');
+        if (active && currentRequest === requestId) {
+          setCurrentBdrField(payload.field);
+          setBdrFieldError(null);
+        }
+      } catch (requestError) {
+        if (active && currentRequest === requestId) {
+          setCurrentBdrField(null);
+          setBdrFieldError(requestError instanceof Error ? requestError.message : 'Не удалось загрузить вариант БДР');
+        }
+      }
+    }
+
+    void loadCurrentBdrField();
+    window.addEventListener('focus', loadCurrentBdrField);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', loadCurrentBdrField);
+    };
+  }, [hidePastPeriods]);
 
   useEffect(() => {
     function onStorage(event: StorageEvent): void {
@@ -303,6 +372,16 @@ export default function BudgetTable({ onAddRow: onAddRowProp, onOpenContract, on
 
     return withExtraColumns.filter((col) => !MAIN_HIDDEN_COLUMNS.has(col));
   }, [orderedColumns]);
+
+  const pastBdrColumns = useMemo(
+    () => new Set(hidePastPeriods && currentBdrField ? getPastBdrColumns(currentBdrField) : []),
+    [hidePastPeriods, currentBdrField]
+  );
+  const displayedMainColumns = useMemo(
+    () => visibleMainColumns.filter((column) => !pastBdrColumns.has(column)),
+    [visibleMainColumns, pastBdrColumns]
+  );
+  const hasHiddenBdrFilters = [...pastBdrColumns].some((column) => (filters[column] ?? '').trim() !== '');
 
   const sortedData = useMemo(() => {
     if (!sort) return data;
@@ -708,6 +787,7 @@ export default function BudgetTable({ onAddRow: onAddRowProp, onOpenContract, on
     <section className="budget">
       {loading && <p className="hint">Загрузка данных...</p>}
       {error && <p className="hint hint--error">Ошибка: {error}</p>}
+      {primaryAccountsError && <p className="hint hint--error" role="alert">Не удалось загрузить лицевые счета первичных документов: {primaryAccountsError}</p>}
       {!loading && !error && data.length === 0 && <p className="hint">Нет данных.</p>}
 
       {!loading && !error && data.length > 0 && showMainTable && (
@@ -719,12 +799,28 @@ export default function BudgetTable({ onAddRow: onAddRowProp, onOpenContract, on
             onUpload={(file) => void importFromXlsx(file)}
             uploading={importing}
           />
+          <label>
+            <input
+              type="checkbox"
+              checked={hidePastPeriods}
+              onChange={(event) => {
+                setHidePastPeriods(event.target.checked);
+                setCurrentBdrField(null);
+                setBdrFieldError(null);
+              }}
+            />
+            {' '}Скрыть прошлые периоды
+          </label>
+          {bdrFieldError && <p className="hint hint--error" role="alert">Не удалось определить актуальный период: {bdrFieldError}</p>}
+          {hasHiddenBdrFilters && <p className="hint">Фильтры скрытых периодов продолжают действовать.</p>}
           {importing && <p className="hint" role="status">Загрузка...</p>}
           {importMessage && <p className="hint">{importMessage}</p>}
           {importError && <p className="hint hint--error">Ошибка загрузки из Excel: {importError}</p>}
           <MainBudgetTableContent
             onAddRow={onAddRowProp}
-            visibleMainColumns={visibleMainColumns}
+            visibleMainColumns={displayedMainColumns}
+            hidePastPeriods={hidePastPeriods}
+            primaryAccounts={primaryAccounts}
             filteredData={filteredData}
             filteredLimitTotal={filteredLimitTotal}
             filteredNumericTotals={filteredNumericTotals}

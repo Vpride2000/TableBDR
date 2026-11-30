@@ -1,15 +1,13 @@
 import { useEffect, useState } from 'react'
 import { formatHttpError } from '../utils/httpUtils'
+import { fetchReferenceLabels } from '../utils/referenceRequests'
 import { formatBdrObjectNames, getBdrObjectNames } from './bdrObjects'
 
 type Row = Record<string, unknown>
 
 type SummaryCounts = Record<string, number>
 
-interface ObjectDetailsPageProps {
-  rowId: number
-  onBack: () => void
-}
+type ObjectDetailsPageProps = ({ rowId: number; objectIds?: never } | { rowId?: never; objectIds: number[] }) & { onBack: () => void }
 
 function buildSummary(rows: Row[], key: string): SummaryCounts {
   return rows.reduce<SummaryCounts>((acc, row) => {
@@ -20,7 +18,8 @@ function buildSummary(rows: Row[], key: string): SummaryCounts {
   }, {})
 }
 
-export default function ObjectDetailsPage({ rowId, onBack }: ObjectDetailsPageProps) {
+export default function ObjectDetailsPage({ rowId, objectIds, onBack }: ObjectDetailsPageProps) {
+  const objectIdsKey = objectIds?.join(',')
   const [objectName, setObjectName] = useState<string>('')
   const [rows, setRows] = useState<Row[]>([])
   const [summary, setSummary] = useState<{
@@ -45,12 +44,11 @@ export default function ObjectDetailsPage({ rowId, onBack }: ObjectDetailsPagePr
         }
 
         const allRows = (await response.json()) as Row[]
-        const currentRow = allRows.find((row) => Number(row['GN_bdr_ID']) === rowId)
-        if (!currentRow) {
-          throw new Error('Строка с указанным объектом не найдена')
-        }
-
-        const objectNames = getBdrObjectNames(currentRow)
+        const currentRow = rowId === undefined ? undefined : allRows.find((row) => Number(row['GN_bdr_ID']) === rowId)
+        if (rowId !== undefined && !currentRow) throw new Error('Строка с указанным объектом не найдена')
+        const objectNames = currentRow
+          ? getBdrObjectNames(currentRow)
+          : await fetchReferenceLabels('objects', objectIdsKey ? objectIdsKey.split(',').map(Number) : [], 'GN_do_id', 'GN_departament_object')
         if (objectNames.length === 0) {
           throw new Error('У выбранной строки не задан объект')
         }
@@ -60,7 +58,7 @@ export default function ObjectDetailsPage({ rowId, onBack }: ObjectDetailsPagePr
           (row) => getBdrObjectNames(row).some((name) => selectedObjectNames.has(name))
         )
 
-        setObjectName(formatBdrObjectNames(currentRow))
+        setObjectName(currentRow ? formatBdrObjectNames(currentRow) : objectNames.join('; '))
         setRows(filteredRows)
         setSummary({
           contractors: buildSummary(filteredRows, 'Контрагент'),
@@ -76,7 +74,7 @@ export default function ObjectDetailsPage({ rowId, onBack }: ObjectDetailsPagePr
     }
 
     void loadObjectSummary()
-  }, [rowId])
+  }, [rowId, objectIdsKey])
 
   return (
     <section className="budget add-row-page object-details-page">

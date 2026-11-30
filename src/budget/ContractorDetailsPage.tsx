@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react'
 import { formatHttpError } from '../utils/httpUtils'
+import { fetchReferenceLabels } from '../utils/referenceRequests'
 
 type Row = Record<string, unknown>
 type SummaryCounts = Record<string, number>
 
-interface ContractorDetailsPageProps {
-  rowId: number
-  onBack: () => void
-}
+type ContractorDetailsPageProps = ({ rowId: number; contractorId?: never } | { rowId?: never; contractorId: number }) & { onBack: () => void }
 
 function buildSummary(rows: Row[], key: string): SummaryCounts {
   return rows.reduce<SummaryCounts>((acc, row) => {
@@ -18,7 +16,7 @@ function buildSummary(rows: Row[], key: string): SummaryCounts {
   }, {})
 }
 
-export default function ContractorDetailsPage({ rowId, onBack }: ContractorDetailsPageProps) {
+export default function ContractorDetailsPage({ rowId, contractorId, onBack }: ContractorDetailsPageProps) {
   const [name, setName] = useState<string>('')
   const [rows, setRows] = useState<Row[]>([])
   const [summary, setSummary] = useState<{
@@ -43,10 +41,13 @@ export default function ContractorDetailsPage({ rowId, onBack }: ContractorDetai
         }
 
         const allRows = (await response.json()) as Row[]
-        const currentRow = allRows.find((row) => Number(row['GN_bdr_ID']) === rowId)
-        if (!currentRow) throw new Error('Строка не найдена')
+        const currentRow = rowId === undefined ? undefined : allRows.find((row) => Number(row['GN_bdr_ID']) === rowId)
+        if (rowId !== undefined && !currentRow) throw new Error('Строка не найдена')
 
-        const contractorValue = String(currentRow['Контрагент'] ?? '').trim()
+        if (!currentRow && contractorId === undefined) throw new Error('Контрагент не задан')
+        const contractorValue = currentRow
+          ? String(currentRow['Контрагент'] ?? '').trim()
+          : (await fetchReferenceLabels('contractors', [Number(contractorId)], 'GN_c_id', 'GN_contarctor'))[0]
         if (!contractorValue) throw new Error('У строки не задан Контрагент')
 
         const filteredRows = allRows.filter((row) => String(row['Контрагент'] ?? '').trim() === contractorValue)
@@ -67,7 +68,7 @@ export default function ContractorDetailsPage({ rowId, onBack }: ContractorDetai
     }
 
     void loadSummary()
-  }, [rowId])
+  }, [rowId, contractorId])
 
   return (
     <section className="budget add-row-page object-details-page">

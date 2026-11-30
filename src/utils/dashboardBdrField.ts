@@ -13,3 +13,11 @@ export const DEFAULT_DASHBOARD_BDR_FIELD: DashboardBdrField = 'БДР26корр'
 export function isDashboardBdrField(value: unknown): value is DashboardBdrField {
   return DASHBOARD_BDR_FIELDS.some((field) => field.value === value)
 }
+
+export function getPastBdrColumns(field: DashboardBdrField): string[] {
+  const currentIndex = DASHBOARD_BDR_FIELDS.findIndex((item) => item.value === field)
+  return DASHBOARD_BDR_FIELDS.slice(0, currentIndex).flatMap(({ value }) => [
+    value === 'Лимит' ? 'Кол-во' : `Кол-во ${value}`,
+    value,
+  ])
+}
