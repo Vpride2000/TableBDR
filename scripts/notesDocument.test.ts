@@ -44,6 +44,18 @@ test('accepts editor formatting after JSON serialization and reload', () => {
   assert.deepEqual(JSON.parse(JSON.stringify(schema.nodeFromJSON(json).toJSON())), json);
 });
 
+test('accepts bounded table row heights for resizable note tables', () => {
+  const documentWithRowHeight = (height: unknown) => JSON.parse(JSON.stringify(schema.nodes.doc.create(null,
+    schema.nodes.table.create(null, schema.nodes.tableRow.create({ height },
+      schema.nodes.tableCell.create(null, schema.nodes.paragraph.create())))).toJSON()));
+
+  assert.equal(isNotesDocument(documentWithRowHeight(null)), true);
+  assert.equal(isNotesDocument(documentWithRowHeight(120)), true);
+  assert.equal(isNotesDocument(documentWithRowHeight(24)), false);
+  assert.equal(isNotesDocument(documentWithRowHeight(10_001)), false);
+  assert.equal(isNotesDocument(documentWithRowHeight('120px')), false);
+});
+
 test('rejects unsafe links and formatting attributes', () => {
   const doc = (mark: object) => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x', marks: [mark] }] }] });
   assert.equal(isNotesDocument(doc({ type: 'link', attrs: { href: 'javascript:alert(1)' } })), false);
