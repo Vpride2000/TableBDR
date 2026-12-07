@@ -1,7 +1,8 @@
 ﻿import 'dotenv/config';
 import express from 'express';
 import { setupRoutes } from './routes.js';
-import { createDbClient, ensureDatabaseTables, ensureContractColumns, ensureDogovorColumns, ensureBdrPersonalAccountColumn, ensureBdrOptionalCreationColumns, ensureBdrExpenseDepartmentColumn, ensureBdrObjectsTable, ensurePrimaryDocumentsTables, ensureSatellitesXmlTable, ensureSatelliteColumns, ensureSatelliteGtNumbersTable, ensureCellularTables, bootstrapCellularFromXlsx, ensureImportSubstitutionTable, ensureOgruzReferenceColumns, ensureEquipmentModelReferenceColumns, ensureObjectDepartmentColumns, ensureReferenceTables, ensureReferenceSequences, ensureExcelImportDeletionColumns, ensureGazpromTelecomTable, ensureNotesTables, ensureDashboardTileStatusesTable, ensureDashboardSettingsTable, REQUIRED_PROJECT_TABLES } from './db.js';
+import { registerCurrentUserRoute } from './currentUser.js';
+import { createDbClient, ensureDatabaseTables, ensureContractColumns, ensureDogovorColumns, ensureBdrPersonalAccountColumn, ensureBdrOptionalCreationColumns, ensureBdrExpenseDepartmentColumn, ensureBdrObjectsTable, ensurePrimaryDocumentsTables, ensureSatellitesXmlTable, ensureSatelliteColumns, ensureSatelliteGtNumbersTable, ensureCellularTables, bootstrapCellularFromXlsx, ensureImportSubstitutionTable, ensureOgruzReferenceColumns, ensureEquipmentModelReferenceColumns, ensureObjectDepartmentColumns, ensureReferenceTables, ensureReferenceSequences, ensureExcelImportDeletionColumns, ensureGazpromTelecomTable, ensureNotesTables, ensureDashboardTileStatusesTable, ensureDashboardSettingsTable, REQUIRED_PROJECT_TABLES, MANUAL_PROJECT_TABLES } from './db.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 // Загружает переменные окружения, создает Express-приложение,
 // настраивает маршруты и инициализирует базу данных перед запуском.
 const PORT = process.env.SERVER_PORT ? Number(process.env.SERVER_PORT) : 4000;
+const SSO_TRUST_LOCAL_PROXY = process.env.SSO_TRUST_LOCAL_PROXY === 'true';
 const CORS_ALLOWED_ORIGINS = process.env.CORS_ALLOWED_ORIGINS?.split(',').map((origin) => origin.trim()).filter(Boolean) || ['*'];
 
 const app = express();
@@ -47,6 +49,8 @@ app.use((req, res, next) => {
 
 // Use JSON payloads if needed later
 app.use(express.json({ limit: '10mb' }));
+
+registerCurrentUserRoute(app, SSO_TRUST_LOCAL_PROXY);
 
 app.get('/', (_req, res): void => {
   res.type('html').send(`<!doctype html>
@@ -94,7 +98,8 @@ app.get('/', (_req, res): void => {
           const tableStatus = table.exists === null
             ? 'не проверена'
             : table.exists ? 'есть' : 'ОТСУТСТВУЕТ';
-          item.textContent = table.name + ': ' + tableStatus;
+          item.textContent = table.name + ': ' + tableStatus
+            + (table.manual ? ' [создается вручную, не создается при запуске сервера]' : '');
           tableList.appendChild(item);
         });
 
@@ -150,6 +155,7 @@ app.get('/api/status', async (_req, res): Promise<void> => {
     const tables = result.rows.map((row) => ({
       name: row.table_name,
       exists: row.table_exists,
+      manual: MANUAL_PROJECT_TABLES.has(row.table_name),
     }));
     const allTablesPresent = tables.every((table) => table.exists);
     const firstRow = result.rows[0];
@@ -168,7 +174,7 @@ app.get('/api/status', async (_req, res): Promise<void> => {
     console.error('Failed to check database status', error);
     res.status(503).json({
       database: { status: 'unavailable' },
-      tables: REQUIRED_PROJECT_TABLES.map((name) => ({ name, exists: null })),
+      tables: REQUIRED_PROJECT_TABLES.map((name) => ({ name, exists: null, manual: MANUAL_PROJECT_TABLES.has(name) })),
       allTablesPresent: false,
       message: 'Не удалось подключиться к базе данных.',
     });
@@ -216,9 +222,14 @@ async function initializeDatabase(): Promise<void> {
 }
 
 function start(): void {
-  app.listen(PORT, () => {
+  const onListen = () => {
     console.log(`🚀 Backend listening at http://localhost:${PORT}`);
-  });
+  };
+  if (SSO_TRUST_LOCAL_PROXY) {
+    app.listen(PORT, '127.0.0.1', onListen);
+  } else {
+    app.listen(PORT, onListen);
+  }
 
   void initializeDatabase().catch((err: unknown) => {
     console.error('Database initialization failed; the status page remains available', err);

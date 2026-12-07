@@ -175,6 +175,7 @@ export function setupRoutes(app: Express): void {
     'ВГГФ': process.env.SAT_CTRL_PASS_VGGF ?? '',
     'СГГФ': process.env.SAT_CTRL_PASS_SGGF ?? '',
     'ТГГФ': process.env.SAT_CTRL_PASS_TGGF ?? '',
+    'ОГГФ': process.env.SAT_CTRL_PASS_OGGF ?? '',
   };
   const satellitesControlSessions = new Map<string, { user: string; expiresAt: number }>();
   const satellitesSessionTtlMs = 8 * 60 * 60 * 1000;
@@ -992,6 +993,16 @@ export function setupRoutes(app: Express): void {
     });
 
     res.json({ ok: true, user: username, token });
+  });
+
+  app.get('/api/satellites/session', (req: Request, res: Response): void => {
+    res.setHeader('Cache-Control', 'no-store');
+    const user = getSatellitesUserByToken(req);
+    if (!user) {
+      res.status(401).json({ error: 'Требуется действующая сессия' });
+      return;
+    }
+    res.json({ ok: true, user });
   });
 
   app.post('/api/personal-account/auth', (req: Request, res: Response): void => {

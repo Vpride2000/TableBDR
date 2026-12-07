@@ -49,6 +49,24 @@ export const REQUIRED_PROJECT_TABLES = [
   'app_dashboard_settings',
 ] as const;
 
+// Таблицы, которые нужно создавать вручную: сервер их не создает при запуске
+// (либо падает при их отсутствии, либо делает ALTER/FK к ним).
+export const MANUAL_PROJECT_TABLES: ReadonlySet<string> = new Set([
+  'PAO__budget_network_item',
+  'GN_dogovor',
+  'GN_invest_okdp_tko_is_prit',
+  'GN_invest_ogruz_rekvizit',
+  'GN_equipment_type',
+  'GN_equipment_model',
+  'GN_contracts',
+  'GN_invest_program',
+  'GN_contract_additional_agreements',
+  'GN_bdr',
+  'GN_bdr_limit_calculation',
+  'GN_satellites',
+  'GN_satellite_gt_numbers',
+]);
+
 // Создает подключение к базе PostgreSQL по переменным окружения.
 export async function createDbClient(): Promise<Client> {
   const client = new Client({

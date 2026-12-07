@@ -7,13 +7,14 @@ import ExcelActionToolbar from '../components/ExcelActionToolbar'
 import { changedEquipmentColumns, EQUIPMENT_EXCEL_COLUMNS } from './equipmentHistory'
 import { createEquipmentWorkbook } from './equipmentExcel'
 import EquipmentOptionPicker from './EquipmentOptionPicker'
+import { canAccessEquipmentDepartment, canAccessEquipmentHistory, validateEquipmentImportAccess } from './equipmentAccess'
 
 type Row = Record<string, unknown>;
 type SortDirection = 'asc' | 'desc';
 type SelectOption = { value: string; label: string };
 type EquipmentChange =
   | { type: 'update'; rowId: number; before: Row; columns?: string[] }
-  | { type: 'create' | 'delete'; rowId: number };
+  | { type: 'create' | 'delete'; rowId: number; before?: Row };
 
 interface EquipmentHistoryEntry {
   id: number;
@@ -75,6 +76,7 @@ const COLUMNS: EquipmentColumn[] = [
   'Вендор ТКО',
   'СЧЕТ УЧЕТА',
   'Количество',
+  'Год',
   'ГРУППА',
   'Классификация ТКО',
   'ЭКСПЛ',
@@ -170,17 +172,18 @@ type EquipmentAccountingViewState = {
   sort?: { column: EquipmentSortColumn; direction: SortDirection };
 };
 
-function readEquipmentAccountingViewState(): EquipmentAccountingViewState {
+function readEquipmentAccountingViewState(storageKey: string): EquipmentAccountingViewState {
   try {
-    const savedState = window.localStorage.getItem(EQUIPMENT_ACCOUNTING_STORAGE_KEY);
+    const savedState = window.localStorage.getItem(storageKey);
     return savedState ? JSON.parse(savedState) as EquipmentAccountingViewState : {};
   } catch {
     return {};
   }
 }
 
-export default function EquipmentAccountingTable({ requiredType }: { requiredType?: string } = {}): React.ReactElement {
-  const savedViewState = readEquipmentAccountingViewState();
+export default function EquipmentAccountingTable({ requiredType, user }: { requiredType?: string; user?: string } = {}): React.ReactElement {
+  const viewStateKey = user && user !== 'ADM' ? `${EQUIPMENT_ACCOUNTING_STORAGE_KEY}-${user}` : EQUIPMENT_ACCOUNTING_STORAGE_KEY;
+  const savedViewState = readEquipmentAccountingViewState(viewStateKey);
   const [data, setData] = useState<Row[]>([]);
   const [history, setHistory] = useState<EquipmentHistoryEntry[]>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -198,7 +201,8 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
   const [hideDepartment, setHideDepartment] = useState(requiredType ? false : savedViewState.hideDepartment ?? false);
   const [disableQuantitySumming, setDisableQuantitySumming] = useState(requiredType ? true : savedViewState.disableQuantitySumming ?? false);
   const [departmentFilters, setDepartmentFilters] = useState<string[]>(
-    savedViewState.departmentFilters ?? (savedViewState.departmentFilter ? [savedViewState.departmentFilter] : []),
+    (savedViewState.departmentFilters ?? (savedViewState.departmentFilter ? [savedViewState.departmentFilter] : []))
+      .filter((department) => canAccessEquipmentDepartment(user, department)),
   );
   const [planAvailabilityFilter, setPlanAvailabilityFilter] = useState(savedViewState.planAvailabilityFilter ?? '');
   const [columnOrder] = useState<EquipmentColumn[]>(COLUMNS);
@@ -224,10 +228,13 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
     direction: 'asc',
   });
   const scopedData = useMemo(
-    () => requiredType
-      ? data.filter((row) => String(row['Тип'] ?? '').trim() === requiredType)
-      : data,
-    [data, requiredType],
+    () => data.filter((row) => (!requiredType || String(row['Тип'] ?? '').trim() === requiredType)
+      && canAccessEquipmentDepartment(user, row['Подразделение'])),
+    [data, requiredType, user],
+  );
+  const visibleHistory = useMemo(
+    () => history.filter((entry) => canAccessEquipmentHistory(user, entry.changes, data)),
+    [data, history, user],
   );
 
   async function recordHistory(label: string, changes: EquipmentChange[]): Promise<void> {
@@ -258,7 +265,7 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
   }
 
   async function undoChange(entryId: number): Promise<void> {
-    const entry = history.find((item) => item.id === entryId);
+    const entry = visibleHistory.find((item) => item.id === entryId);
     if (!entry || saving) return;
     setSaving(true);
     setHistoryError(null);
@@ -310,8 +317,8 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
       columnWidths,
       sort,
     };
-    window.localStorage.setItem(EQUIPMENT_ACCOUNTING_STORAGE_KEY, JSON.stringify(viewState));
-  }, [columnWidths, departmentFilters, disableQuantitySumming, filters, hideDepartment, multiFilters, planAvailabilityFilter, requiredType, sort]);
+    window.localStorage.setItem(viewStateKey, JSON.stringify(viewState));
+  }, [columnWidths, departmentFilters, disableQuantitySumming, filters, hideDepartment, multiFilters, planAvailabilityFilter, requiredType, sort, viewStateKey]);
 
   useEffect(() => {
     fetch('/api/import-substitution', { cache: 'no-store' })
@@ -430,7 +437,7 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
           'Наименование ТКО': name,
           'Вендор ТКО': '',
           'СЧЕТ УЧЕТА': '',
-          'Год': year,
+          'Год': year || 'без года',
           'ГРУППА': '',
           'Классификация ТКО': '',
           'ЭКСПЛ': '',
@@ -461,14 +468,17 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
         }
       }
 
+      const yearLabel = year || 'без года';
+      const years = existing.values['Год'].split(', ');
+      if (!years.includes(yearLabel)) {
+        existing.values['Год'] = [...years, yearLabel].filter(Boolean).join(', ');
+      }
+
       const quantity = parseQuantity(row['Количество']);
       existing.quantityValues.push(String(row['Количество'] ?? '').trim() || '0');
       const decommissioned = Math.round(parseQuantity(row['Выведен из эксплуатации']));
       existing.decommissionedTotal += decommissioned;
       existing.values['Выведен из эксплуатации'] = formatQuantity(existing.decommissionedTotal);
-      if (disableQuantitySumming) {
-        existing.values['Год'] = year || 'без года';
-      }
       existing.quantityTotal += quantity;
       existing.quantityByYear.set(year, (existing.quantityByYear.get(year) ?? 0) + quantity);
       existing.quantityByDepartment.set(department, (existing.quantityByDepartment.get(department) ?? 0) + quantity);
@@ -530,6 +540,9 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
     const config = EQUIPMENT_SELECT_CONFIG[column];
     if (config) {
       let rows = lookupRows[column] ?? [];
+      if (column === 'Подразделение') {
+        rows = rows.filter((row) => canAccessEquipmentDepartment(user, row.GN_department));
+      }
       if (column === 'ОБЪЕКТ') {
         const departmentName = String(sourceRow['Подразделение'] ?? '').trim();
         const departmentRow = (lookupRows['Подразделение'] ?? []).find(
@@ -655,6 +668,11 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
       setSaveError('Не удалось найти исходную строку для сохранения истории изменений');
       return;
     }
+    if (!canAccessEquipmentDepartment(user, previousRow['Подразделение'])
+      || !canAccessEquipmentDepartment(user, draft['Подразделение'])) {
+      setSaveError('Можно изменять только данные своего подразделения.');
+      return;
+    }
     const decommissionedQuantity = Math.round(parseQuantity(draft['Выведен из эксплуатации']));
     if (editingSummaryRow && decommissionedQuantity > editingSummaryRow.quantityTotal) {
       setSaveError(`Выведено из эксплуатации не может быть больше итого: ${formatQuantity(editingSummaryRow.quantityTotal)}`);
@@ -713,6 +731,12 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
     const sourceRow = data.find((row) => Number(row['GN_import_substitution_id']) === editingRowId);
     if (!sourceRow) {
       setCopyError('Не удалось найти исходную строку для сохранения истории изменений.');
+      return;
+    }
+    if (!canAccessEquipmentDepartment(user, sourceRow['Подразделение'])
+      || !canAccessEquipmentDepartment(user, draft['Подразделение'])
+      || !canAccessEquipmentDepartment(user, copyDepartment)) {
+      setCopyError('Можно копировать данные только в своё подразделение.');
       return;
     }
     const sourceQuantity = parseQuantity(sourceRow?.['Количество']);
@@ -786,6 +810,10 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
   }
 
   async function saveNewRow(): Promise<void> {
+    if (!canAccessEquipmentDepartment(user, newRow['Подразделение'])) {
+      setSaveError('Выберите своё подразделение.');
+      return;
+    }
     setSaving(true);
     setSaveError(null);
     try {
@@ -822,6 +850,10 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
       setSaveError('Не удалось найти строку для сохранения истории изменений');
       return;
     }
+    if (!canAccessEquipmentDepartment(user, deletedRow['Подразделение'])) {
+      setSaveError('Можно удалять только данные своего подразделения.');
+      return;
+    }
     setSaving(true);
     setSaveError(null);
     try {
@@ -830,7 +862,7 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
         const payload = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(payload.error || `HTTP ${response.status}`);
       }
-      await recordHistory(`Удаление строки №${rowId}`, [{ type: 'delete', rowId }]);
+      await recordHistory(`Удаление строки №${rowId}`, [{ type: 'delete', rowId, before: { ...deletedRow } }]);
       setData((previous) => previous.filter((row) => Number(row['GN_import_substitution_id']) !== rowId));
       cancelEdit();
     } catch (requestError) {
@@ -868,6 +900,8 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
       const rows = XLSX.utils.sheet_to_json<Row>(workbook.Sheets[sheetName], { defval: '' });
       if (rows.length === 0) throw new Error('В файле нет строк для загрузки');
 
+      const accessError = validateEquipmentImportAccess(user, rows, data);
+      if (accessError) throw new Error(accessError);
       const existingIds = new Set(data.map((row) => Number(row['GN_import_substitution_id'])));
       const updatedIds = new Set<number>();
       let savedRows = 0;
@@ -969,9 +1003,9 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
             setHistoryError(null);
             setHistoryOpen(true);
           }}
-          historyCount={history.length}
+          historyCount={visibleHistory.length}
           uploading={excelImporting}
-          showUpload={requiredType !== 'МСЭ'}
+          showUpload={user === 'ADM' && requiredType !== 'МСЭ'}
         />
         {historyOpen && (
           <div
@@ -1000,11 +1034,14 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
               </header>
               {historyError && <p className="hint hint--error" role="alert">Ошибка отмены: {historyError}</p>}
               {historyStorageError && <p className="hint hint--error" role="alert">{historyStorageError}</p>}
-              {history.length === 0 ? (
+              {visibleHistory.length !== history.length && (
+                <p className="hint">Некоторые записи журнала недоступны для вашего подразделения.</p>
+              )}
+              {visibleHistory.length === 0 ? (
                 <p className="hint">Изменений пока нет.</p>
               ) : (
                 <ol className="equipment-change-history__list" aria-live="polite">
-                  {history.map((entry) => (
+                  {visibleHistory.map((entry) => (
                     <li key={entry.id}>
                       <div className="equipment-change-history__details">
                         <span>{entry.label}</span>
@@ -1076,7 +1113,7 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
                   <option value="">Все подразделения</option>
                   {(lookupRows['Подразделение'] ?? [])
                     .map((row) => String(row.GN_department ?? '').trim())
-                    .filter(Boolean)
+                    .filter((department) => department && canAccessEquipmentDepartment(user, department))
                     .map((department) => <option key={department} value={department}>{department}</option>)}
                 </select>
               </div>
@@ -1141,7 +1178,12 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
                     )}
                   </>
                 ) : (
-                  <input value={String(newRow[column] ?? '')} onChange={(event) => setNewRow((previous) => ({ ...previous, [column]: event.target.value }))} />
+                  <input
+                    type={column === 'Год' ? 'number' : 'text'}
+                    step={column === 'Год' ? '1' : undefined}
+                    value={String(newRow[column] ?? '')}
+                    onChange={(event) => setNewRow((previous) => ({ ...previous, [column]: event.target.value }))}
+                  />
                 )}
               </label>
             ))}
@@ -1195,7 +1237,7 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
                 {visibleColumns.map((column) => (
                   <th
                     key={column}
-                    className="import-substitution-resizable-header"
+                    className={`import-substitution-resizable-header${getTableFilterOptions(column).length > 0 ? ' equipment-accounting-header--multi-filter' : ''}`}
                     style={{ width: `${columnWidths[column] ?? 90}px` }}
                     onClick={() => toggleSort(column)}
                   >
@@ -1308,11 +1350,11 @@ export default function EquipmentAccountingTable({ requiredType }: { requiredTyp
                           ) : (
                             <input
                               className="invest-program-inline-input"
-                              type={column === 'Количество' || column === 'Выведен из эксплуатации' ? 'number' : 'text'}
+                              type={column === 'Количество' || column === 'Выведен из эксплуатации' || column === 'Год' ? 'number' : 'text'}
                               disabled={column === 'Количество' && !disableQuantitySumming}
                               min={column === 'Выведен из эксплуатации' ? '0' : undefined}
                               max={column === 'Выведен из эксплуатации' ? row.quantityTotal : undefined}
-                              step={column === 'Выведен из эксплуатации' ? '1' : column === 'Количество' ? '0.01' : undefined}
+                              step={column === 'Год' || column === 'Выведен из эксплуатации' ? '1' : column === 'Количество' ? '0.01' : undefined}
                               value={String(draft[column] ?? '')}
                               onChange={(event) => updateDraft(column, event.target.value)}
                             />

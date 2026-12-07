@@ -12,6 +12,7 @@ import * as XLSX from 'xlsx'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import PrimarySearchableSelect from '../components/PrimarySearchableSelect.js'
+import SatelliteAuthForm from '../components/SatelliteAuthForm.js'
 import EquipmentOptionPicker from '../importSubstitution/EquipmentOptionPicker.js'
 import PrimaryPaymentPlan from '../components/PrimaryPaymentPlan.js'
 import App from '../App.js'
@@ -152,6 +153,19 @@ test('extracted form controls retain selected values and accessibility labels', 
   assert.match(picker, /equipment-group-picker__option--active" aria-pressed="true">поле/)
 })
 
+test('satellite authentication offers the OГГФ user', () => {
+  const markup = renderToStaticMarkup(createElement(SatelliteAuthForm, {
+    username: '',
+    password: '',
+    loading: false,
+    error: null,
+    onSelectUser: () => {},
+    onPasswordChange: () => {},
+    onSubmit: () => {},
+  }))
+  assert.match(markup, /ОГГФ/)
+})
+
 test('payment plan displays the rows, totals and error', () => {
   const markup = renderToStaticMarkup(createElement(PrimaryPaymentPlan, {
     monthLabel: 'Октябрь',
@@ -174,13 +188,20 @@ test('app renders the start dashboard and budget section for their routes', () =
   try {
     const start = renderToStaticMarkup(createElement(App))
     assert.match(start, /Загрузка сводной информации/)
-    assert.match(start, /Услуги_связи/)
+    assert.match(start, /Услуги связи/)
 
     location.hash = '#budget'
     const budget = renderToStaticMarkup(createElement(App))
     assert.match(budget, /Своды по лимитам/)
     assert.match(budget, /БДР Услуги связи/)
+    assert.match(budget, /Спутники: Сделать детализацию из XML первички/)
     assert.match(budget, /Газпром телеком/)
+    assert.equal((budget.match(/class="budget-popup-link-btn"/g) ?? []).length, 4)
+    assert.doesNotMatch(budget, /budget-subnav-tab/)
+
+    location.hash = '#gazprom-telecom-window'
+    const gazpromTelecomPopup = renderToStaticMarkup(createElement(App))
+    assert.match(gazpromTelecomPopup, /Газпром телеком/)
   } finally {
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
     else Reflect.deleteProperty(globalThis, 'window')

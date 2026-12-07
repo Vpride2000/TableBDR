@@ -2,6 +2,8 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import * as XLSX from 'xlsx'
 import { aggregateSatelliteRowsByMac, parseSatelliteRowsFromBuffer } from './satelliteXml'
 import { parseFiniteNumericValue as parseAmount } from '../utils/numericValues'
+import SatelliteAuthForm from '../components/SatelliteAuthForm'
+import { authenticateSatelliteUser } from '../utils/satelliteAuth'
 
 interface Satellite {
   GN_satellite_id: number
@@ -33,7 +35,6 @@ type SortDirection = 'asc' | 'desc'
 type SatelliteMonthCell = { branch: string; tariff: string; tariffNote: string; status: SatelliteMonthStatus; amount: number; savedAt: string }
 
 const SATELLITE_MONTH_STATUSES: SatelliteMonthStatus[] = ['сломан', 'склад', 'в работе', 'отключен', 'ошибка']
-const SATELLITES_AUTH_USERS = ['ADM', 'ВГГФ', 'СГГФ', 'ТГГФ'] as const
 const MONTH_ORDER_TOKENS: Array<{ token: string; order: number }> = [
   { token: 'январ', order: 0 },
   { token: 'феврал', order: 1 },
@@ -485,23 +486,7 @@ export default function SatellitesControlPage() {
     setAuthError(null)
 
     try {
-      const response = await fetch('/api/satellites/auth', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
-      })
-
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as { error?: string }
-        throw new Error(payload.error || 'Ошибка авторизации')
-      }
-
-      const payload = (await response.json()) as { user?: string; token?: string }
-      const user = String(payload.user ?? username)
-      const token = String(payload.token ?? '')
-      if (!token) {
-        throw new Error('Не получен токен авторизации')
-      }
+      const { user, token } = await authenticateSatelliteUser(username, password)
 
       setAuthUser(user)
       setAuthToken(token)
@@ -827,47 +812,19 @@ export default function SatellitesControlPage() {
 
       <div className="page-content satellites-content">
         {!authUser && (
-          <div className="satellites-table-card" style={{ maxWidth: '420px' }}>
-            <h3 className="satellites-subtitle">Авторизация</h3>
-            <form className="invest-popup-grid" onSubmit={handleAuthSubmit}>
-              <div>
-                <span className="hint">Пользователь</span>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px' }}>
-                  {SATELLITES_AUTH_USERS.map((userCode) => (
-                    <button
-                      key={userCode}
-                      type="button"
-                      className={userCode === username ? 'page-action-btn page-action-btn--success' : 'page-action-btn page-action-btn--secondary'}
-                      onClick={() => {
-                        setUsername(userCode)
-                        setPassword('')
-                        setAuthError(null)
-                      }}
-                    >
-                      {userCode === 'ADM' ? 'АДМ' : userCode}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {username && (
-                <label className="invest-popup-field">
-                  <span>Пароль ({username === 'ADM' ? 'АДМ' : username})</span>
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Введите пароль"
-                  />
-                </label>
-              )}
-              {authError && <p className="hint hint--error">Ошибка: {authError}</p>}
-              <div>
-                <button className="page-action-btn page-action-btn--success" type="submit" disabled={authLoading || !username || !password}>
-                  {authLoading ? 'Проверка...' : 'Войти'}
-                </button>
-              </div>
-            </form>
-          </div>
+          <SatelliteAuthForm
+            username={username}
+            password={password}
+            loading={authLoading}
+            error={authError}
+            onSelectUser={(user) => {
+              setUsername(user)
+              setPassword('')
+              setAuthError(null)
+            }}
+            onPasswordChange={setPassword}
+            onSubmit={handleAuthSubmit}
+          />
         )}
 
         {authUser && (

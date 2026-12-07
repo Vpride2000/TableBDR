@@ -99,6 +99,8 @@ function DashboardTrafficLight({ status, label }: { status: DashboardTileStatus;
 }
 
 export default function StartDashboard() {
+  const [currentUser, setCurrentUser] = useState<string | null>(null)
+  const [currentUserLoading, setCurrentUserLoading] = useState(true)
   const [summary, setSummary] = useState<DashboardSummary | null>(null)
   const [tileStatuses, setTileStatuses] = useState<DashboardTileStatuses>(DEFAULT_DASHBOARD_TILE_STATUSES)
   const [tileStatusesError, setTileStatusesError] = useState<string | null>(null)
@@ -129,6 +131,30 @@ export default function StartDashboard() {
   })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    async function loadCurrentUser(): Promise<void> {
+      try {
+        const response = await fetch('/api/current-user', { cache: 'no-store', signal: controller.signal })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const payload: unknown = await response.json()
+        if (!payload || typeof payload !== 'object' || !('user' in payload)
+          || typeof payload.user !== 'string' || !payload.user.trim()) {
+          throw new Error('Некорректный ответ сервера')
+        }
+        setCurrentUser(payload.user)
+      } catch (requestError) {
+        if (!controller.signal.aborted) {
+          console.error('Не удалось определить текущего пользователя', requestError)
+        }
+      } finally {
+        if (!controller.signal.aborted) setCurrentUserLoading(false)
+      }
+    }
+    void loadCurrentUser()
+    return () => controller.abort()
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -570,12 +596,13 @@ export default function StartDashboard() {
     }, true)
   }
 
+  const userLabel = <p>Пользователь: {currentUserLoading ? 'определяется…' : currentUser ?? 'не определён'}</p>
   if (loading) {
-    return <p className="hint">Загрузка сводной информации...</p>
+    return <>{userLabel}<p className="hint">Загрузка сводной информации...</p></>
   }
 
   if (error || !summary) {
-    return <p className="hint hint--error">Ошибка загрузки: {error ?? 'данные недоступны'}</p>
+    return <>{userLabel}<p className="hint hint--error">Ошибка загрузки: {error ?? 'данные недоступны'}</p></>
   }
 
   const usefulLinks = [
@@ -602,6 +629,7 @@ export default function StartDashboard() {
     <section className="dashboard-section">
       <div className="dashboard-header">             
           <h2>Обзор ключевых метрик</h2>        
+          {userLabel}
       </div>
       {tileStatusesError && (
         <p className="hint hint--error" role="alert">

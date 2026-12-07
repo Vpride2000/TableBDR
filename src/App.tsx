@@ -14,12 +14,14 @@ import SatellitesPage from './satellites/SatellitesPage'
 import SatellitesControlPage from './satellites/SatellitesControlPage'
 import SatellitesDetailsPage from './satellites/SatellitesDetailsPage'
 import CellularPage from './cellular/CellularPage'
+import GazpromTelecomTable from './cellular/GazpromTelecomTable'
 import CellularTariffGuidePopup from './cellular/CellularTariffGuidePopup'
 import CellularIdentifierGuidePopup from './cellular/CellularIdentifierGuidePopup'
 import CellularAccountGuidePopup from './cellular/CellularAccountGuidePopup'
 import ImportSubstitutionPage from './importSubstitution/ImportSubstitutionPage'
 import ImportSubstitutionTable from './importSubstitution/ImportSubstitutionTable'
 import EquipmentAccountingTable from './importSubstitution/EquipmentAccountingTable'
+import EquipmentAccountingPage from './importSubstitution/EquipmentAccountingPage'
 import PostgresSchemaPopup from './components/PostgresSchemaPopup'
 import PersonalAccountPage from './components/PersonalAccountPage'
 import NotesPage from './notes/NotesPage'
@@ -60,6 +62,7 @@ export default function App() {
   const isSatellitesDetailsPopup = window.location.hash === '#satellites-window'
   const isBudgetDeptPopup = window.location.hash === '#budget-dept-window'
   const isBudgetMainPopup = window.location.hash === '#budget-main-window'
+  const isGazpromTelecomPopup = window.location.hash === '#gazprom-telecom-window'
   const isCellularTariffGuidePopup = window.location.hash === '#cellular-tariff-guide-window'
   const isCellularIdentifierGuidePopup = window.location.hash === '#cellular-identifier-guide-window'
   const isCellularAccountGuidePopup = window.location.hash === '#cellular-account-guide-window'
@@ -101,6 +104,7 @@ export default function App() {
       if (window.location.hash === '#satellites-window') return
       if (window.location.hash === '#budget-dept-window') return
       if (window.location.hash === '#budget-main-window') return
+      if (window.location.hash === '#gazprom-telecom-window') return
       if (window.location.hash === '#cellular-tariff-guide-window') return
       if (window.location.hash === '#cellular-identifier-guide-window') return
       if (window.location.hash === '#cellular-account-guide-window') return
@@ -285,6 +289,23 @@ export default function App() {
     if (popup) popup.focus()
   }
 
+  function openGazpromTelecomWindow(): void {
+    const popup = window.open(
+      `${window.location.pathname}#gazprom-telecom-window`,
+      'gazprom-telecom-window',
+      'popup=yes,width=1500,height=900,resizable=yes,scrollbars=yes'
+    )
+    if (popup) popup.focus()
+  }
+
+  if (isGazpromTelecomPopup) {
+    return (
+      <main>
+        <GazpromTelecomTable />
+      </main>
+    )
+  }
+
   if (isBudgetDeptPopup) {
     return (
       <main>
@@ -361,7 +382,7 @@ export default function App() {
   }
 
   if (isEquipmentAccountingPopup) {
-    return <EquipmentAccountingTable />
+    return <EquipmentAccountingPage />
   }
 
   if (isMseAccountingPopup) {
@@ -456,40 +477,41 @@ export default function App() {
 
   return (
     <main>
-      <nav className="app-nav">
+      <nav className="app-nav" aria-label="Основная навигация">
         <div className="app-nav-personal">
-          <a href="#personal-account" onClick={(event) => { event.preventDefault(); goTo('personal-account') }}>
+          <span className="app-nav-brand">TableBDR</span>
+          <a href="#personal-account" aria-current={page === 'personal-account' ? 'page' : undefined} onClick={(event) => { event.preventDefault(); goTo('personal-account') }}>
             ЛК
           </a>
         </div>
         <div className="app-nav-center">
-          <a href="#start" onClick={(event) => { event.preventDefault(); goTo('start') }}>
+          <a href="#start" aria-current={page === 'start' ? 'page' : undefined} onClick={(event) => { event.preventDefault(); goTo('start') }}>
             Начало
           </a>
-          <a href="#budget" onClick={(event) => { event.preventDefault(); goTo('budget') }}>
-            Услуги_связи
+          <a href="#budget" aria-current={page === 'budget' ? 'page' : undefined} onClick={(event) => { event.preventDefault(); goTo('budget') }}>
+            Услуги связи
           </a>
-          <a href="#contracts" onClick={(event) => { event.preventDefault(); goTo('contracts') }}>
-            Договора
+          <a href="#contracts" aria-current={page === 'contracts' ? 'page' : undefined} onClick={(event) => { event.preventDefault(); goTo('contracts') }}>
+            Договоры
           </a>
-          <a href="#primary" onClick={(event) => { event.preventDefault(); goTo('primary') }}>
+          <a href="#primary" aria-current={page === 'primary' ? 'page' : undefined} onClick={(event) => { event.preventDefault(); goTo('primary') }}>
             Первичные
           </a>
-          <a href="#notes" onClick={(event) => { event.preventDefault(); goTo('notes') }}>
+          <a href="#notes" aria-current={page === 'notes' ? 'page' : undefined} onClick={(event) => { event.preventDefault(); goTo('notes') }}>
             Заметки
           </a>
-          <a href="#satellites" onClick={(event) => { event.preventDefault(); goTo('satellites') }}>
+          <a href="#satellites" aria-current={page === 'satellites' ? 'page' : undefined} onClick={(event) => { event.preventDefault(); goTo('satellites') }}>
             Спутники
           </a>
-          <a href="#cellular" onClick={(event) => { event.preventDefault(); goTo('cellular') }}>
+          <a href="#cellular" aria-current={page === 'cellular' ? 'page' : undefined} onClick={(event) => { event.preventDefault(); goTo('cellular') }}>
             Сотовая
           </a>
-          <a href="#import-substitution" onClick={(event) => { event.preventDefault(); goTo('import-substitution') }}>
+          <a href="#import-substitution" aria-current={page === 'import-substitution' ? 'page' : undefined} onClick={(event) => { event.preventDefault(); goTo('import-substitution') }}>
             Оборудование
           </a>
         </div>        
         <div className="app-nav-guide">
-          <a href="#guide" onClick={(event) => { event.preventDefault(); goTo('guide') }}>
+          <a href="#guide" aria-current={page === 'guide' ? 'page' : undefined} onClick={(event) => { event.preventDefault(); goTo('guide') }}>
             Справочник
           </a>
         </div>
@@ -510,6 +532,7 @@ export default function App() {
           onOpenBudgetDept={openBudgetDeptWindow}
           onOpenBudgetMain={openBudgetMainWindow}
           onOpenSatellitesDetails={openSatellitesDetailsWindow}
+          onOpenGazpromTelecom={openGazpromTelecomWindow}
         />
       )}
       {page === 'satellites' && <SatellitesPage />}
