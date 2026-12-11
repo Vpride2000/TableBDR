@@ -205,15 +205,15 @@ export default function NotesPage(): React.ReactElement {
 
   const activeNotebookId = selectedNotebookId != null && index.notebooks.some((item) => item.id === selectedNotebookId)
     ? selectedNotebookId
-    : index.notebooks[0]?.id ?? null
+    : null
   const visibleSections = index.sections.filter((section) => section.notebookId === activeNotebookId)
   const activeSectionId = selectedSectionId != null && visibleSections.some((item) => item.id === selectedSectionId)
     ? selectedSectionId
-    : visibleSections[0]?.id ?? null
+    : null
   const visiblePages = index.pages.filter((page) => page.sectionId === activeSectionId)
   const activePageId = selectedPageId != null && visiblePages.some((item) => item.id === selectedPageId)
     ? selectedPageId
-    : visiblePages[0]?.id ?? null
+    : null
   const currentPageError = pageError?.pageId === activePageId ? pageError.message : null
   const pageLoading = activePageId != null && activePage?.id !== activePageId && currentPageError === null
 

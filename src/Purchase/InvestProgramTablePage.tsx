@@ -8,7 +8,7 @@ import PurchaseStateTable from './PurchaseStateTable'
 // раздела «Импортозамещение» (Год = 2026, без суммирования), свёрнуты по умолчанию
 // и грузят строки лениво при раскрытии. Таблица «Доступно для заказа» открывается
 // в отдельном popup-окне.
-function openEquipmentOrderWindow(): void {
+export function openEquipmentOrderWindow(): void {
   const popup = window.open(
     `${window.location.pathname}#equipment-order-window`,
     'equipment-order-window',
@@ -53,18 +53,8 @@ export default function InvestProgramTablePage() {
   }, [])
 
   return (
-    <section className="guide invest-program">
+    <section className="invest-program">
       <div className="guide-section">
-        <div className="guide-table-actions">
-          <button
-            type="button"
-            className="page-text-link"
-            onClick={openEquipmentOrderWindow}
-          >
-            Доступно для заказа
-          </button>
-        </div>
-
         {lookupError && <p className="hint hint--error">Ошибка: {lookupError}</p>}
 
         <PurchaseStateTable

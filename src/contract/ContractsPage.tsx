@@ -895,7 +895,7 @@ export default function ContractsPage({ onOpenContract }: { onOpenContract: (con
               <div className="form-fields-inline" style={{ marginBottom: '10px' }}>
               <button
                 type="button"
-                className="page-action-btn page-action-btn--success"
+                className="page-text-link"
                 onClick={() => setShowAddContractForm((prev) => !prev)}
               >
                 {showAddContractForm ? 'Отмена' : 'Добавить договор на контроль'}
@@ -932,7 +932,7 @@ export default function ContractsPage({ onOpenContract }: { onOpenContract: (con
                   </select>
                   <button
                     type="button"
-                    className="page-action-btn page-action-btn--success"
+                    className="page-text-link"
                     onClick={addPendingContract}
                     disabled={!newDogovorId}
                   >

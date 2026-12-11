@@ -11,6 +11,7 @@ import ContractDetailsPage from './contract/ContractDetailsPage'
 import ContractsPage from './contract/ContractsPage'
 import EquipmentOrderPopup from './Purchase/EquipmentOrderPopup'
 import SatellitesPage from './satellites/SatellitesPage'
+import IridiumPage from './satellites/IridiumPage'
 import SatellitesControlPage from './satellites/SatellitesControlPage'
 import SatellitesDetailsPage from './satellites/SatellitesDetailsPage'
 import CellularPage from './cellular/CellularPage'
@@ -60,6 +61,7 @@ function pageFromHash(hash: string): Page {
 export default function App() {
   const isAddRowPopup = window.location.hash === '#add-row-window'
   const isSatellitesDetailsPopup = window.location.hash === '#satellites-window'
+  const isIridiumPopup = window.location.hash === '#iridium-window'
   const isBudgetDeptPopup = window.location.hash === '#budget-dept-window'
   const isBudgetMainPopup = window.location.hash === '#budget-main-window'
   const isGazpromTelecomPopup = window.location.hash === '#gazprom-telecom-window'
@@ -101,6 +103,7 @@ export default function App() {
   useEffect(() => {
     const onHashChange = () => {
       if (window.location.hash === '#add-row-window') return
+      if (window.location.hash === '#iridium-window') return
       if (window.location.hash === '#satellites-window') return
       if (window.location.hash === '#budget-dept-window') return
       if (window.location.hash === '#budget-main-window') return
@@ -338,6 +341,14 @@ export default function App() {
     )
   }
 
+  if (isIridiumPopup) {
+    return (
+      <main>
+        <IridiumPage />
+      </main>
+    )
+  }
+
   if (isSatellitesDetailsPopup) {
     return (
       <main>
@@ -479,7 +490,7 @@ export default function App() {
     <main>
       <nav className="app-nav" aria-label="Основная навигация">
         <div className="app-nav-personal">
-          <span className="app-nav-brand">TableBDR</span>
+          <span className="app-nav-brand">Отдел телекоммуникаций</span>
           <a href="#personal-account" aria-current={page === 'personal-account' ? 'page' : undefined} onClick={(event) => { event.preventDefault(); goTo('personal-account') }}>
             ЛК
           </a>

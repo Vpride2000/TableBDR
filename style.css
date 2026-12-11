@@ -1738,6 +1738,11 @@ table.guide-table.gazprom-telecom-grid thead th > button.gazprom-telecom-sort-bu
   font-weight: 600;
 }
 
+.equipment-toolbar-row .equipment-group-filter {
+  width: auto;
+  margin: 0;
+}
+
 .equipment-group-filter select {
   min-height: 34px;
   min-width: 150px;
@@ -2843,7 +2848,7 @@ table.guide-table.gazprom-telecom-grid thead th > button.gazprom-telecom-sort-bu
 
 .dashboard-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -3478,8 +3483,23 @@ table.guide-table.gazprom-telecom-grid thead th > button.gazprom-telecom-sort-bu
   gap: 12px;
 }
 
+.primary-page__toolbar-row .excel-action-toolbar,
+.equipment-toolbar-row .excel-action-toolbar {
+  width: auto;
+  margin: 0;
+}
+
+.primary-page__toolbar-row,
+.equipment-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 24px;
+  margin-bottom: 12px;
+}
+
 .primary-page__filters {
-  flex-direction: column;
+  flex-direction: row;
   align-items: flex-start;
 }
 
@@ -3487,6 +3507,11 @@ table.guide-table.gazprom-telecom-grid thead th > button.gazprom-telecom-sort-bu
   display: grid;
   grid-template-columns: minmax(0, 220px);
   width: min(100%, 220px);
+}
+
+.primary-page__filters .form-field-compact:first-child {
+  grid-template-columns: auto;
+  width: auto;
 }
 
 .primary-page__filters .form-field-compact > select {

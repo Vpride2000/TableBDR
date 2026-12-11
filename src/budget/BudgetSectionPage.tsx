@@ -10,22 +10,27 @@ export default function BudgetSectionPage({
   onOpenGazpromTelecom: () => void
 }) {
   return (
-    <div className="page-section">
-      <div className="budget-popup-links">
-        <button type="button" className="budget-popup-link-btn" onClick={onOpenBudgetDept}>
-          Своды по лимитам
-        </button>
-        <button type="button" className="budget-popup-link-btn" onClick={onOpenBudgetMain}>
-          БДР Услуги связи
-        </button>
-        <button type="button" className="budget-popup-link-btn" onClick={onOpenSatellitesDetails}>
-          Спутники: Сделать детализацию из XML первички
-        </button>
-        <button type="button" className="budget-popup-link-btn" onClick={onOpenGazpromTelecom}>
-          Газпром телеком
-        </button>
+    <section className="page-section">
+      <div className="page-header">
+        <h3>Услуги связи</h3>
       </div>
-    </div>
+      <div className="page-content">
+        <div className="guide-table-actions import-substitution-page-actions import-substitution-page-actions--equipment">
+          <button type="button" className="page-text-link" onClick={onOpenBudgetDept}>
+            Своды по лимитам
+          </button>
+          <button type="button" className="page-text-link" onClick={onOpenBudgetMain}>
+            БДР Услуги связи
+          </button>
+          <button type="button" className="page-text-link" onClick={onOpenSatellitesDetails}>
+            ГКС: Сделать детализацию из XML первички
+          </button>
+          <button type="button" className="page-text-link" onClick={onOpenGazpromTelecom}>
+            Все услуги "Газпром телеком"
+          </button>
+        </div>
+      </div>
+    </section>
   )
 }
 

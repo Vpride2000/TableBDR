@@ -17,6 +17,7 @@ import { addDashboardEquipment, type DashboardEquipmentAccumulator } from './uti
 import { parseFiniteNumericValue as parseDashboardNumber } from './utils/numericValues'
 import { startColumnResize } from './utils/columnResize'
 import { getBdrObjectNames } from './budget/bdrObjects'
+import { numberToRussianWords } from './utils/numberToWords'
 
 interface DashboardSummary {
   serviceLines: number
@@ -52,6 +53,20 @@ interface DashboardSummary {
   importWithdrawnQuantity: number
   importRegistryPercent: number
   topEquipmentTypes: Array<{ type: string; quantity: number }>
+}
+
+interface SearchResult {
+  table: string
+  page: string
+  text: string
+}
+
+interface NewsItem {
+  id: number
+  title: string
+  body: string
+  author: string | null
+  createdAt: string
 }
 
 interface ObjectUsageSummaryRow {
@@ -102,6 +117,66 @@ export default function StartDashboard() {
   const [currentUser, setCurrentUser] = useState<string | null>(null)
   const [currentUserLoading, setCurrentUserLoading] = useState(true)
   const [summary, setSummary] = useState<DashboardSummary | null>(null)
+  const [newsItems, setNewsItems] = useState<NewsItem[]>([])
+  const [newsError, setNewsError] = useState<string | null>(null)
+  const [newsFormOpen, setNewsFormOpen] = useState(false)
+  const [newsTitle, setNewsTitle] = useState('')
+  const [newsBody, setNewsBody] = useState('')
+  const [newsSaving, setNewsSaving] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchResults, setSearchResults] = useState<SearchResult[] | null>(null)
+  const [searchLoading, setSearchLoading] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
+  const [numberInput, setNumberInput] = useState('')
+  const numberWords = numberToRussianWords(numberInput)
+
+  const runSearch = async (): Promise<void> => {
+    setSearchLoading(true)
+    setSearchError(null)
+    try {
+      const response = await fetch(`/api/search?q=${encodeURIComponent(searchQuery.trim())}`)
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      setSearchResults((await response.json()) as SearchResult[])
+    } catch (error) {
+      setSearchResults([])
+      setSearchError(`Ошибка поиска: ${String(error)}`)
+    } finally {
+      setSearchLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch('/api/news', { cache: 'no-store', signal: controller.signal })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+      .then((data: NewsItem[]) => setNewsItems(data))
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setNewsError(`Не удалось загрузить новости: ${String(error)}`)
+      })
+    return () => controller.abort()
+  }, [])
+
+  const submitNews = async (): Promise<void> => {
+    setNewsSaving(true)
+    setNewsError(null)
+    try {
+      const response = await fetch('/api/news', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: newsTitle, body: newsBody, author: currentUser ?? '' }),
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const created = (await response.json()) as NewsItem
+      setNewsItems((items) => [created, ...items])
+      setNewsTitle('')
+      setNewsBody('')
+      setNewsFormOpen(false)
+    } catch (error) {
+      setNewsError(`Не удалось добавить новость: ${String(error)}`)
+    } finally {
+      setNewsSaving(false)
+    }
+  }
   const [tileStatuses, setTileStatuses] = useState<DashboardTileStatuses>(DEFAULT_DASHBOARD_TILE_STATUSES)
   const [tileStatusesError, setTileStatusesError] = useState<string | null>(null)
   const [primarySedSummary, setPrimarySedSummary] = useState<PrimarySedMonthSummary[] | null>(null)
@@ -627,8 +702,7 @@ export default function StartDashboard() {
 
   return (
     <section className="dashboard-section">
-      <div className="dashboard-header">             
-          <h2>Обзор ключевых метрик</h2>        
+      <div className="dashboard-header">
           {userLabel}
       </div>
       {tileStatusesError && (
@@ -636,6 +710,128 @@ export default function StartDashboard() {
           Не удалось загрузить статусы актуальности: {tileStatusesError}
         </p>
       )}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16, marginBottom: 16, alignItems: 'start' }}>
+      <div className="dashboard-card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <h3 className="dashboard-card-title">Новости</h3>
+          <button type="button" title="Добавить новость" aria-label="Добавить новость" onClick={() => setNewsFormOpen((open) => !open)}>
+            +
+          </button>
+        </div>
+        {newsFormOpen && (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              void submitNews()
+            }}
+            style={{ display: 'grid', gap: 8, margin: '8px 0' }}
+          >
+            <input
+              value={newsTitle}
+              maxLength={200}
+              placeholder="Заголовок"
+              onChange={(event) => setNewsTitle(event.target.value)}
+              required
+            />
+            <textarea
+              value={newsBody}
+              maxLength={5000}
+              rows={3}
+              placeholder="Текст новости"
+              onChange={(event) => setNewsBody(event.target.value)}
+            />
+            <div>
+              <button type="submit" disabled={newsSaving || !newsTitle.trim()}>
+                {newsSaving ? 'Сохранение...' : 'Опубликовать'}
+              </button>
+            </div>
+          </form>
+        )}
+        {newsError && <p className="hint hint--error" role="alert">{newsError}</p>}
+        {newsItems.length === 0 && !newsError ? (
+          <p className="hint">Новостей пока нет</p>
+        ) : (
+          <ul className="dashboard-compact-list">
+            {newsItems.map((item) => (
+              <li
+                key={item.id}
+                style={{ border: '1px solid #e5e4e7', borderLeft: '4px solid #2563eb', borderRadius: 6, padding: '8px 10px', background: '#f9fafb' }}
+              >
+                <strong style={{ fontSize: '1rem' }}>{item.title}</strong>
+                <span className="hint" style={{ fontSize: '0.65rem' }}>
+                  {' '}
+                  {new Date(item.createdAt).toLocaleDateString('ru-RU')}
+                  {item.author ? `, ${item.author}` : ''}
+                </span>
+                {item.body && <div style={{ whiteSpace: 'pre-wrap' }}>{item.body}</div>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="dashboard-card" style={{ display: 'grid', gap: 16 }}>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault()
+            void runSearch()
+          }}
+          style={{ position: 'relative', display: 'grid', gap: 6 }}
+        >
+          <h3 className="dashboard-card-title">Поиск по сайту</h3>
+          <div style={{ display: 'flex', gap: 4 }}>
+            <input
+              type="search"
+              value={searchQuery}
+              maxLength={100}
+              placeholder="Поиск по сайту"
+              aria-label="Поиск по сайту"
+              onChange={(event) => setSearchQuery(event.target.value)}
+              style={{ flex: 1, minWidth: 0, padding: '2px 6px', fontSize: '0.8rem' }}
+            />
+            <button type="submit" disabled={searchLoading || searchQuery.trim().length < 2} style={{ padding: '2px 8px', fontSize: '0.8rem' }}>
+              Найти
+            </button>
+          </div>
+          {searchResults !== null && (
+            <div style={{ maxHeight: 260, overflowY: 'auto' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span className="hint">{searchError ?? `Найдено: ${searchResults.length}`}</span>
+                <button type="button" aria-label="Закрыть результаты" onClick={() => setSearchResults(null)} style={{ padding: '0 6px' }}>×</button>
+              </div>
+              <ul className="dashboard-compact-list">
+                {searchResults.map((item, index) => (
+                  <li key={`${item.table}-${index}`}>
+                    <a href={`#${item.page}`} onClick={() => setSearchResults(null)}>
+                      {item.text || '(пусто)'}
+                    </a>
+                    <span className="hint" style={{ fontSize: '0.65rem' }}> {item.table}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </form>
+
+        <div style={{ display: 'grid', gap: 6 }}>
+          <h3 className="dashboard-card-title">Сумма прописью</h3>
+          <input
+            inputMode="decimal"
+            value={numberInput}
+            placeholder="Сумма в рублях, например 1234,56"
+            aria-label="Сумма в рублях до 100 000 000,00"
+            onChange={(event) => setNumberInput(event.target.value)}
+            style={{ padding: '2px 6px', fontSize: '0.8rem' }}
+          />
+          {numberInput.trim() !== '' && (
+            <p className="hint" style={numberWords === null ? undefined : { color: '#111827' }}>
+              {numberWords ?? 'Введите число от 0 до 100 000 000 (до двух цифр после запятой)'}
+            </p>
+          )}
+        </div>
+      </div>
+      </div>
 
       <div className="dashboard-grid">
         <a

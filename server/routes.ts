@@ -235,6 +235,111 @@ export function setupRoutes(app: Express): void {
     res.json({ status: 'ok' });
   });
 
+  async function ensureNewsTable(client: Client): Promise<void> {
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS "app_news" (
+        "id" SERIAL PRIMARY KEY,
+        "title" TEXT NOT NULL,
+        "body" TEXT NOT NULL DEFAULT '',
+        "author" TEXT,
+        "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+  }
+
+  app.get('/api/news', async (_req: Request, res: Response): Promise<void> => {
+    const client = await createDbClient();
+    try {
+      await ensureNewsTable(client);
+      const result = await client.query(`
+        SELECT "id", "title", "body", "author", "created_at" AS "createdAt"
+        FROM "app_news" ORDER BY "created_at" DESC, "id" DESC LIMIT 50
+      `);
+      res.json(result.rows);
+    } catch (err) {
+      console.error('Failed to fetch news', err);
+      res.status(500).json({ error: 'Failed to fetch news' });
+    } finally {
+      await client.end();
+    }
+  });
+
+  app.post('/api/news', async (req: Request, res: Response): Promise<void> => {
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const body = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
+    const author = typeof req.body?.author === 'string' ? req.body.author.trim().slice(0, 200) : '';
+    if (!title || title.length > 200 || body.length > 5000) {
+      res.status(400).json({ error: 'Invalid news data' });
+      return;
+    }
+    const client = await createDbClient();
+    try {
+      await ensureNewsTable(client);
+      const result = await client.query(
+        `INSERT INTO "app_news" ("title", "body", "author") VALUES ($1, $2, $3)
+         RETURNING "id", "title", "body", "author", "created_at" AS "createdAt"`,
+        [title, body, author || null],
+      );
+      res.status(201).json(result.rows[0]);
+    } catch (err) {
+      console.error('Failed to add news', err);
+      res.status(500).json({ error: 'Failed to add news' });
+    } finally {
+      await client.end();
+    }
+  });
+
+  const searchTableTargets: Array<[RegExp, string]> = [
+    [/^GN_(contracts|contract_additional_agreements|dogovor)$/, 'contracts'],
+    [/^GN_primary/, 'primary'],
+    [/^app_notes/, 'notes'],
+    [/^GN_satellite/, 'satellites'],
+    [/^GN_cellular/, 'cellular'],
+    [/^GN_(import_substitution|invest_|equipment_)/, 'import-substitution'],
+    [/^(GN_bdr|GN_gazprom_telecom|GN_budget|PAO__budget|GN_departament|GN_department)/, 'budget'],
+    [/^app_news$/, 'start'],
+  ];
+
+  // Глобальный поиск: перебирает все таблицы схемы public и ищет подстроку в тексте строки.
+  app.get('/api/search', async (req: Request, res: Response): Promise<void> => {
+    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (query.length < 2 || query.length > 100) {
+      res.status(400).json({ error: 'Query must be 2-100 characters' });
+      return;
+    }
+    const pattern = `%${query.replace(/[\\%_]/g, '\\$&')}%`;
+    const client = await createDbClient();
+    try {
+      const tables = await client.query(
+        `SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename NOT LIKE 'app\\_dashboard%' ORDER BY tablename`,
+      );
+      const results: Array<{ table: string; page: string; text: string }> = [];
+      for (const { tablename } of tables.rows as Array<{ tablename: string }>) {
+        if (results.length >= 100) break;
+        const quoted = `"${tablename.replace(/"/g, '""')}"`;
+        const rows = await client.query(
+          `SELECT row_to_json(t)::text AS "json" FROM ${quoted} t WHERE t::text ILIKE $1 LIMIT 5`,
+          [pattern],
+        );
+        const page = searchTableTargets.find(([re]) => re.test(tablename))?.[1] ?? 'guide';
+        for (const row of rows.rows as Array<{ json: string }>) {
+          const values = Object.values(JSON.parse(row.json) as Record<string, unknown>)
+            .filter((v) => v !== null && v !== '')
+            .map(String);
+          const matched = values.find((v) => v.toLowerCase().includes(query.toLowerCase())) ?? values[0] ?? '';
+          const others = values.filter((v) => v !== matched && v.length <= 60).slice(0, 3);
+          results.push({ table: tablename, page, text: [matched.slice(0, 160), ...others].join(' · ') });
+        }
+      }
+      res.json(results);
+    } catch (err) {
+      console.error('Failed to search', err);
+      res.status(500).json({ error: 'Failed to search' });
+    } finally {
+      await client.end();
+    }
+  });
+
   app.get('/api/notes', async (_req: Request, res: Response): Promise<void> => {
     const client = await createDbClient();
     try {
@@ -3823,7 +3928,7 @@ export function setupRoutes(app: Express): void {
     const client = await createDbClient();
     try {
       const result = await client.query(`
-        SELECT "id", "label",
+        SELECT "id", "label", "changed_by" AS "changedBy",
                (EXTRACT(EPOCH FROM "created_at") * 1000)::double precision AS "createdAt",
                "changes"
         FROM "GN_import_substitution_history"
@@ -3882,7 +3987,7 @@ export function setupRoutes(app: Express): void {
         }
       }
       const result = await client.query(`
-        SELECT "id", "label",
+        SELECT "id", "label", "changed_by" AS "changedBy",
                (EXTRACT(EPOCH FROM "created_at") * 1000)::double precision AS "createdAt",
                "changes"
         FROM "GN_import_substitution_history"
@@ -3901,8 +4006,9 @@ export function setupRoutes(app: Express): void {
   });
 
   app.post('/api/import-substitution/history', async (req: Request, res: Response): Promise<void> => {
-    const { label, changes } = req.body as { label?: unknown; changes?: unknown };
+    const { label, changes, changedBy } = req.body as { label?: unknown; changes?: unknown; changedBy?: unknown };
     if (typeof label !== 'string' || label.trim().length === 0 || label.length > 500
+      || (changedBy !== undefined && (typeof changedBy !== 'string' || changedBy.length > 200))
       || !Array.isArray(changes) || changes.length === 0 || changes.length > 10000
       || changes.some((change: unknown) => !isValidEquipmentHistoryChange(change))) {
       res.status(400).json({ error: 'Проверьте описание и данные записи журнала изменений' });
@@ -3914,10 +4020,10 @@ export function setupRoutes(app: Express): void {
       await client.query('BEGIN');
       await client.query('LOCK TABLE "GN_import_substitution_history" IN EXCLUSIVE MODE');
       const result = await client.query(`
-        INSERT INTO "GN_import_substitution_history" ("label", "changes")
-        VALUES ($1, $2::jsonb)
-        RETURNING "id", "label", (EXTRACT(EPOCH FROM "created_at") * 1000)::double precision AS "createdAt", "changes"
-      `, [label.trim(), JSON.stringify(changes)]);
+        INSERT INTO "GN_import_substitution_history" ("label", "changes", "changed_by")
+        VALUES ($1, $2::jsonb, $3)
+        RETURNING "id", "label", "changed_by" AS "changedBy", (EXTRACT(EPOCH FROM "created_at") * 1000)::double precision AS "createdAt", "changes"
+      `, [label.trim(), JSON.stringify(changes), typeof changedBy === 'string' && changedBy.trim() ? changedBy.trim() : null]);
       await client.query(`
         DELETE FROM "GN_import_substitution_history"
         WHERE "id" IN (

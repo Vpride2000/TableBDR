@@ -963,6 +963,7 @@ export async function ensureImportSubstitutionTable(client: Client): Promise<voi
           "changes" JSONB NOT NULL
     )
   `);
+  await client.query(`ALTER TABLE "GN_import_substitution_history" ADD COLUMN IF NOT EXISTS "changed_by" TEXT`);
 }
 
 export async function ensureOgruzReferenceColumns(client: Client): Promise<void> {

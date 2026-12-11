@@ -1258,6 +1258,7 @@ export default function PrimaryPage({ onOpenContract, onOpenDetails }: {
           <h2>Первичные</h2>
         </div>
         {!error && (
+          <div className="primary-page__toolbar-row">
           <ExcelActionToolbar
             className="excel-action-toolbar--equipment"
             onReset={resetFilters}
@@ -1265,6 +1266,35 @@ export default function PrimaryPage({ onOpenContract, onOpenDetails }: {
             onOpenUpload={openImportPopup}
             uploading={importFile !== null || importPopup !== null}
           />
+          <div className="form-fields-compact primary-page__filters">
+            <label className="form-field-compact">
+              <select
+                aria-label="Квартал"
+                value={quarter}
+                disabled={monthEdit !== null || savingMonth || saving || importFile !== null || importPopup !== null}
+                onChange={(event) => {
+                  const nextQuarter = Number(event.target.value)
+                  setQuarter(nextQuarter)
+                  if (formOpen && editingId === null) updateDraft('month', PRIMARY_QUARTERS[nextQuarter][0].key)
+                  setSort((current) => current.month ? { key: 'contractor', direction: 'asc' } : current)
+                }}
+              >
+                {PRIMARY_QUARTERS.map((_, index) => <option key={index} value={index}>{index + 1} квартал</option>)}
+              </select>
+            </label>
+            <label className="form-field-compact">
+              <SearchableSelect
+                label="Фильтр по подразделению"
+                value={departmentFilter}
+                options={departmentFilterOptions}
+                placeholder="Все подразделения"
+                searchable={false}
+                disabled={monthEdit !== null || savingMonth}
+                onChange={(value) => setDepartmentFilter(String(value))}
+              />
+            </label>
+          </div>
+          </div>
         )}
         {error && <p className="hint hint--error" role="alert">{error}</p>}
         {actionError && <p className="hint hint--error" role="alert">{actionError}</p>}
@@ -1321,36 +1351,6 @@ export default function PrimaryPage({ onOpenContract, onOpenDetails }: {
             </section>
           ),
           importPopup,
-        )}
-        {!error && (
-          <div className="form-fields-compact primary-page__filters">
-            <label className="form-field-compact">
-              <select
-                aria-label="Квартал"
-                value={quarter}
-                disabled={monthEdit !== null || savingMonth || saving || importFile !== null || importPopup !== null}
-                onChange={(event) => {
-                  const nextQuarter = Number(event.target.value)
-                  setQuarter(nextQuarter)
-                  if (formOpen && editingId === null) updateDraft('month', PRIMARY_QUARTERS[nextQuarter][0].key)
-                  setSort((current) => current.month ? { key: 'contractor', direction: 'asc' } : current)
-                }}
-              >
-                {PRIMARY_QUARTERS.map((_, index) => <option key={index} value={index}>{index + 1} квартал</option>)}
-              </select>
-            </label>
-            <label className="form-field-compact">
-              <SearchableSelect
-                label="Фильтр по подразделению"
-                value={departmentFilter}
-                options={departmentFilterOptions}
-                placeholder="Все подразделения"
-                searchable={false}
-                disabled={monthEdit !== null || savingMonth}
-                onChange={(value) => setDepartmentFilter(String(value))}
-              />
-            </label>
-          </div>
         )}
         {!error && (
           <div className="guide-table-wrap primary-table-wrap">

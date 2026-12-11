@@ -593,7 +593,7 @@ export default function CellularPage() {
               <div className="form-field-compact">
                  <button
                     type="button"
-                    className="page-action-btn page-action-btn--success"
+                    className="page-text-link"
                     onClick={() => {
                       void handleLoadTable()
                     }}

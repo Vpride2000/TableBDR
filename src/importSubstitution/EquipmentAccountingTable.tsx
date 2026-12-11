@@ -19,6 +19,7 @@ type EquipmentChange =
 interface EquipmentHistoryEntry {
   id: number;
   label: string;
+  changedBy?: string | null;
   createdAt: number;
   changes: EquipmentChange[];
 }
@@ -204,7 +205,7 @@ export default function EquipmentAccountingTable({ requiredType, user }: { requi
     (savedViewState.departmentFilters ?? (savedViewState.departmentFilter ? [savedViewState.departmentFilter] : []))
       .filter((department) => canAccessEquipmentDepartment(user, department)),
   );
-  const [planAvailabilityFilter, setPlanAvailabilityFilter] = useState(savedViewState.planAvailabilityFilter ?? '');
+  const [planAvailabilityFilter, setPlanAvailabilityFilter] = useState(savedViewState.planAvailabilityFilter === 'fact' ? 'fact' : '');
   const [columnOrder] = useState<EquipmentColumn[]>(COLUMNS);
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>(savedViewState.columnWidths ?? {});
   const [editingRowId, setEditingRowId] = useState<number | null>(null);
@@ -243,7 +244,7 @@ export default function EquipmentAccountingTable({ requiredType, user }: { requi
       const response = await fetch('/api/import-substitution/history', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ label, changes }),
+        body: JSON.stringify({ label, changes, changedBy: user }),
       });
       if (!response.ok) {
         const payload = (await response.json().catch(() => ({}))) as { error?: string };
@@ -992,6 +993,7 @@ export default function EquipmentAccountingTable({ requiredType, user }: { requi
         <div className="page-header">
           <h2>{requiredType === 'МСЭ' ? 'МСЭ' : 'Учет оборудования'}</h2>
         </div>
+        <div className="equipment-toolbar-row">
         <ExcelActionToolbar
           className="excel-action-toolbar--equipment"
           onReset={resetAllFilters}
@@ -1007,6 +1009,7 @@ export default function EquipmentAccountingTable({ requiredType, user }: { requi
           uploading={excelImporting}
           showUpload={user === 'ADM' && requiredType !== 'МСЭ'}
         />
+        </div>
         {historyOpen && (
           <div
             className="equipment-history-dialog-backdrop"
@@ -1044,7 +1047,7 @@ export default function EquipmentAccountingTable({ requiredType, user }: { requi
                   {visibleHistory.map((entry) => (
                     <li key={entry.id}>
                       <div className="equipment-change-history__details">
-                        <span>{entry.label}</span>
+                        {!/^Изменение строки №\d+$/.test(entry.label) && <span>{entry.label}</span>}
                         {entry.changes.map((change, index) => (
                           <span key={`${change.type}-${change.rowId}-${index}`}>
                             Строка №{change.rowId}: {change.type === 'update'
@@ -1056,6 +1059,7 @@ export default function EquipmentAccountingTable({ requiredType, user }: { requi
                         ))}
                         <time dateTime={new Date(entry.createdAt).toISOString()}>
                           {new Date(entry.createdAt).toLocaleString('ru-RU')}
+                          {entry.changedBy ? ` — ${entry.changedBy}` : ''}
                         </time>
                       </div>
                       <button
@@ -1094,6 +1098,14 @@ export default function EquipmentAccountingTable({ requiredType, user }: { requi
               />
               Убрать суммирование по полю Количество для редактирования строк
             </label>
+            <label className="form-checkbox" style={{ display: 'flex', justifyContent: 'flex-start' }}>
+              <input
+                type="checkbox"
+                checked={planAvailabilityFilter === 'fact'}
+                onChange={(event) => setPlanAvailabilityFilter(event.target.checked ? 'fact' : '')}
+              />
+              Только факт, без будущих поставок, планов
+            </label>
           </>
         )}
         {!requiredType && (
@@ -1117,14 +1129,6 @@ export default function EquipmentAccountingTable({ requiredType, user }: { requi
                     .map((department) => <option key={department} value={department}>{department}</option>)}
                 </select>
               </div>
-            </label>
-            <label className="equipment-group-filter">
-              ПЛАН/НАЛИЧИЕ
-              <select value={planAvailabilityFilter} onChange={(event) => setPlanAvailabilityFilter(event.target.value)}>
-                <option value="">Все</option>
-                <option value="fact">Факт</option>
-                <option value="plan">План</option>
-              </select>
             </label>
           </>
         )}
